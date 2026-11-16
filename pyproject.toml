@@ -16,7 +16,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+model = ["onnxruntime"]
+dev = ["pytest", "onnx", "onnxruntime"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -1,8 +1,15 @@
-# Must match the selected embedding model. Placeholder values are NOT universal defaults.
+# Model input transform for w600k_r50. Alignment (Benedict) must output a 112x112 BGR uint8 face.
+# The embedder converts BGR -> RGB and applies (x - mean) / std.
 preprocessing:
-  version: preproc-unset
-  crop_size: null
-  color_order: null
-  scale: null
-  mean: null
-  std: null
+  version: arcface-112-1
+  crop_size: 112
+  mean: 127.5
+  std: 127.5
+  # Standard ArcFace 5-point reference landmarks for a 112x112 crop
+  # (left eye, right eye, nose tip, left mouth corner, right mouth corner), x,y.
+  landmark_template_112:
+    - [38.2946, 51.6963]
+    - [73.5318, 51.5014]
+    - [56.0252, 71.7366]
+    - [41.5493, 92.3655]
+    - [70.7299, 92.2041]
