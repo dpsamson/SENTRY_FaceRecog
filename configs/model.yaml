@@ -1,0 +1,10 @@
+# Fill in after license review of BOTH code and weights.
+model:
+  name: null
+  source: null
+  license: null
+  sha256: null
+  runtime: cpu
+  embedding_dim: null
+  metric: cosine_similarity
+  model_version: face-demo-1

@@ -1,0 +1,8 @@
+# Must match the selected embedding model. Placeholder values are NOT universal defaults.
+preprocessing:
+  version: preproc-unset
+  crop_size: null
+  color_order: null
+  scale: null
+  mean: null
+  std: null

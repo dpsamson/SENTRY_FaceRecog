@@ -1,0 +1,10 @@
+# Safe aliases only. Real stream URLs go in private overrides, never here.
+cameras:
+  entry_car:
+    alias: camera-entry-car
+    lane_id: lane-car-in
+    capture_region: null
+  entry_motorcycle:
+    alias: camera-entry-moto
+    lane_id: lane-moto-in
+    capture_region: null

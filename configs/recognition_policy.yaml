@@ -1,0 +1,8 @@
+# Thresholds are calibrated on held-out sessions, then frozen. None are set yet.
+policy:
+  threshold_config_version: face-policy-1
+  accept_threshold: null
+  reject_threshold: null
+  runner_up_margin: null
+  min_face_quality: null
+  frame_budget: null

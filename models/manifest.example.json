@@ -1,0 +1,15 @@
+{
+  "manifest_version": "face-model-1",
+  "model_name": null,
+  "model_version": "face-demo-1",
+  "source_url": null,
+  "code_license": null,
+  "weights_license": null,
+  "sha256": null,
+  "runtime": "cpu",
+  "input_size": null,
+  "color_order": null,
+  "embedding_dim": null,
+  "normalization": null,
+  "metric": "cosine_similarity"
+}

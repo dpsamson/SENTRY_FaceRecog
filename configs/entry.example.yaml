@@ -1,0 +1,8 @@
+# Composes the other configs. Mock mode only; no real URLs or secrets here.
+backend_mode: mock
+include:
+  - model.yaml
+  - cameras.yaml
+  - preprocessing.yaml
+  - recognition_policy.yaml
+device_id: face-entry-01

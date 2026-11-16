@@ -1,0 +1,23 @@
+# Never commit biometric data, models, or secrets
+.venv/
+__pycache__/
+*.egg-info/
+.env
+*.private.json
+datasets/*
+!datasets/README.md
+outputs/*
+!outputs/README.md
+models/*
+!models/README.md
+!models/manifest.example.json
+*.onnx
+*.pt
+*.pth
+*.npy
+*.npz
+*.jpg
+*.jpeg
+*.png
+*.mp4
+*.avi
