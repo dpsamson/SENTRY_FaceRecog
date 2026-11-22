@@ -22,6 +22,7 @@ VALID_EXTENSIONS = {".jpg", ".jpeg", ".png"}
 
 BLUR_THRESHOLD = 15.0
 DARK_THRESHOLD = 40.0
+NEAR_DUP_THRESHOLD = 4  # Max bit differences (out of 64) to count as a near-duplicate
 
 # Load OpenCV face detectors (frontal, profile, and alt2 for angled/tilted faces)
 CV2_DATA_DIR = Path(cv2.__file__).resolve().parent / "data"
@@ -46,6 +47,21 @@ def compute_sha256(file_path: Path) -> str:
         for chunk in iter(lambda: f.read(8192), b""):
             sha256.update(chunk)
     return sha256.hexdigest()
+
+
+def compute_dhash(image_path: Path) -> int:
+    """Computes a 64-bit perceptual difference hash (dHash) using OpenCV."""
+    img = cv2.imread(str(image_path), cv2.IMREAD_GRAYSCALE)
+    if img is None:
+        return 0
+    resized = cv2.resize(img, (9, 8), interpolation=cv2.INTER_AREA)
+    diff = resized[:, 1:] > resized[:, :-1]
+    return sum(1 << i for i, val in enumerate(diff.flatten()) if val)
+
+
+def hamming_distance(hash1: int, hash2: int) -> int:
+    """Counts how many bits differ between two 64-bit hashes."""
+    return (hash1 ^ hash2).bit_count()
 
 
 def get_person_folder(file_path: Path) -> str:
@@ -172,7 +188,9 @@ def prepare_pipeline() -> list[dict]:
 
     manifest = []
     seen_ids = set()
-    dropped = {"unreadable": 0, "dark": 0, "blurry": 0, "no_face": 0}
+    seen_hashes = set()
+    seen_dhashes: list[int] = []
+    dropped = {"unreadable": 0, "dark": 0, "blurry": 0, "no_face": 0, "duplicate": 0}
     total_files = len(media_files)
 
     print(f"Processing {total_files} photos...")
@@ -216,6 +234,17 @@ def prepare_pipeline() -> list[dict]:
         if not is_valid:
             dropped[pose_or_reason] += 1
             continue
+
+        raw_hash = compute_sha256(file_path)
+        dhash = compute_dhash(file_path)
+        if raw_hash in seen_hashes or any(
+            hamming_distance(dhash, prev) <= NEAR_DUP_THRESHOLD for prev in seen_dhashes
+        ):
+            dropped["duplicate"] += 1
+            continue
+
+        seen_hashes.add(raw_hash)
+        seen_dhashes.append(dhash)
 
         neutral_id = f"img_{uuid.uuid4().hex[:12]}"
         while neutral_id in seen_ids:
