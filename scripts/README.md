@@ -27,3 +27,17 @@ validate_dataset.py:
 + Running:
     - Run: python scripts/validate_dataset.py
     - Wait for result in terminal
+
+
+summarize_dataset.py:
++ Needs the following files:
+    - datasets/raw-neutral [result from prepare_dataset.py]
+    - datasets/dataset_manifest.private.json
+
++ Results:
+    - datasets/dataset_summary.json
+    - Summarized dataset info in terminal
+
++ Running:
+    - Run: python scripts/summarize_dataset.py
+    - Wait for result in terminal
