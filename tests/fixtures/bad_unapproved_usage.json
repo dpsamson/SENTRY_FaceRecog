@@ -1,0 +1,15 @@
+[
+  {
+    "image_id": "img_0001",
+    "relative_path": "datasets/raw-neutral/img_0001.jpg",
+    "user_code": "U001",
+    "session": "sess_001",
+    "hash": "a1b2c3d4",
+    "split": "evaluation",
+    "consent_id": "consent_001",
+    "approved_usage": ["enrollment"],
+    "lighting": "daylight",
+    "pose": "front",
+    "camera_alias": "camera-entry-car"
+  }
+]
