@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
-from typing import Protocol, Sequence, runtime_checkable
+from pathlib import Path
+from typing import Any, Protocol, Sequence, runtime_checkable
 
 import numpy as np
 
@@ -153,3 +154,140 @@ class FakeEmbedder:
             jitter = _seeded_unit_vector(f"sample:{label}:{sample}".encode(), self._spec.dim)
             base = l2_normalize(base + noise * jitter)
         return Embedding(base, self._spec)
+
+
+# --------------------------------------------------------------------------
+# Real model: InsightFace buffalo_l recognition model (w600k_r50.onnx)
+# --------------------------------------------------------------------------
+# LICENSE: code is MIT, but the pretrained weights are NON-COMMERCIAL RESEARCH
+# ONLY. Weights stay outside Git; the path comes from MODEL_PATH in a private .env.
+ARCFACE_INPUT_SIZE = (112, 112)  # (height, width) of an already aligned face
+ARCFACE_EMBEDDING_DIM = 512
+ARCFACE_MODEL_VERSION = "buffalo_l-w600k_r50-1"
+ARCFACE_PREPROCESSING_VERSION = "arcface-112-rgb-127.5-v1"
+_CHUNK = 1024 * 1024
+
+
+def sha256_file(path: str | Path) -> str:
+    """Stream a file through SHA-256 so large weights are not read into memory."""
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(_CHUNK), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+class OnnxArcFaceEmbedder:
+    """ArcFace-compatible embedder backed by an ONNX Runtime CPU session.
+
+    Input to `embed` is one ALIGNED 112x112 BGR uint8 face (the output of
+    alignment.py). Nothing is resized here, because silently rescaling would
+    hide an alignment bug. Preprocessing matches the model artifact:
+    BGR -> RGB, (x - 127.5) / 127.5, NCHW float32. The raw model output is not
+    unit length, so each vector is L2-normalized and then validated.
+
+    Fails closed: missing file, checksum mismatch, wrong input/output shape or any
+    bad output raises EmbeddingError and never yields a partial result.
+
+    Tests inject `session` (anything with get_inputs/get_outputs/run) so no
+    weights are needed. When `session` is None the file is verified first.
+    """
+
+    def __init__(
+        self,
+        model_path: str | Path | None = None,
+        expected_sha256: str | None = None,
+        *,
+        model_version: str = ARCFACE_MODEL_VERSION,
+        preprocessing_version: str = ARCFACE_PREPROCESSING_VERSION,
+        dim: int = ARCFACE_EMBEDDING_DIM,
+        session: Any = None,
+    ):
+        self._spec = EmbeddingSpec(
+            model_version=model_version,
+            dim=dim,
+            preprocessing_version=preprocessing_version,
+        )
+        if session is None:
+            session = self._open_verified_session(model_path, expected_sha256)
+        self._session = session
+        self._input_name = self._check_io(session, dim)
+
+    @staticmethod
+    def _open_verified_session(model_path, expected_sha256):
+        if not model_path:
+            raise EmbeddingError("MODEL_PATH is not set")
+        path = Path(model_path)
+        if not path.is_file():
+            raise EmbeddingError(f"Model file not found: {path.name}")
+        if not expected_sha256:
+            raise EmbeddingError("expected sha256 is required to load real weights")
+        actual = sha256_file(path)
+        if actual.lower() != expected_sha256.lower():
+            raise EmbeddingError("Model checksum mismatch; refusing to load weights")
+        try:
+            import onnxruntime as ort
+        except ImportError as exc:  # pragma: no cover - depends on environment
+            raise EmbeddingError("onnxruntime is not installed in this environment") from exc
+        try:
+            return ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+        except Exception as exc:  # onnxruntime raises several unrelated types
+            raise EmbeddingError(f"Could not load model: {type(exc).__name__}") from exc
+
+    @staticmethod
+    def _check_io(session: Any, dim: int) -> str:
+        inputs, outputs = session.get_inputs(), session.get_outputs()
+        if len(inputs) != 1 or len(outputs) != 1:
+            raise EmbeddingError("Model must have exactly one input and one output")
+        shape = list(inputs[0].shape)
+        h, w = ARCFACE_INPUT_SIZE
+        if len(shape) != 4 or shape[1:] != [3, h, w]:
+            raise EmbeddingError(f"Unexpected model input shape: {shape}")
+        out_shape = list(outputs[0].shape)
+        if not out_shape or out_shape[-1] != dim:
+            raise EmbeddingError(f"Unexpected model output shape: {out_shape}")
+        return inputs[0].name
+
+    @property
+    def spec(self) -> EmbeddingSpec:
+        return self._spec
+
+    @staticmethod
+    def _preprocess(face: np.ndarray) -> np.ndarray:
+        h, w = ARCFACE_INPUT_SIZE
+        if not isinstance(face, np.ndarray) or face.dtype != np.uint8:
+            raise EmbeddingError("Face must be a uint8 numpy array")
+        if face.shape != (h, w, 3):
+            raise EmbeddingError(f"Face must be an aligned {h}x{w}x3 BGR image, got {face.shape}")
+        rgb = face[:, :, ::-1].astype(np.float32)
+        return ((rgb - 127.5) / 127.5).transpose(2, 0, 1)  # HWC -> CHW
+
+    def embed(self, face: np.ndarray) -> Embedding:
+        return self.embed_batch([face])[0]
+
+    def embed_batch(self, faces: Sequence[np.ndarray]) -> list[Embedding]:
+        if len(faces) == 0:
+            return []
+        # Preprocess everything first so one bad face produces no output at all.
+        batch = np.stack([self._preprocess(f) for f in faces]).astype(np.float32)
+        try:
+            raw = self._session.run(None, {self._input_name: batch})[0]
+        except Exception as exc:
+            raise EmbeddingError(f"Inference failed: {type(exc).__name__}") from exc
+        raw = np.asarray(raw)
+        if raw.shape != (len(faces), self._spec.dim):
+            raise EmbeddingError(f"Unexpected output shape: {raw.shape}")
+        return [Embedding(l2_normalize(row), self._spec) for row in raw]
+
+    @classmethod
+    def from_config(cls, config_path: str | Path, model_path: str | Path | None) -> "OnnxArcFaceEmbedder":
+        """Build from configs/model.yaml; `model_path` normally comes from MODEL_PATH."""
+        import yaml
+
+        cfg = yaml.safe_load(Path(config_path).read_text(encoding="utf-8"))["model"]
+        return cls(
+            model_path,
+            cfg.get("sha256"),
+            model_version=cfg["model_version"],
+            dim=int(cfg["embedding_dim"]),
+        )
