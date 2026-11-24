@@ -1,4 +1,5 @@
 import hashlib
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -74,6 +75,41 @@ def test_preprocessing_bgr_to_rgb_scaled_nchw():
     assert x[0, 0, 0, 0] == pytest.approx(1.0)
     assert x[0, 1, 0, 0] == pytest.approx((127 - 127.5) / 127.5)
     assert x[0, 2, 0, 0] == pytest.approx(-1.0)
+
+
+def test_from_config_uses_preprocessing_version_and_transform(tmp_path):
+    model_cfg = tmp_path / "model.yaml"
+    preproc_cfg = tmp_path / "preprocessing.yaml"
+    model_cfg.write_text(
+        "model:\n  model_version: test-model\n  embedding_dim: 512\n  metric: cosine_distance\n  sha256: null\n",
+        encoding="utf-8",
+    )
+    preproc_cfg.write_text(
+        "preprocessing:\n  version: test-preproc-v2\n  crop_size: 64\n  mean: 100\n  std: 50\n",
+        encoding="utf-8",
+    )
+    session = FakeSession(in_shape=("None", 3, 64, 64))
+
+    embedder = OnnxArcFaceEmbedder.from_config(model_cfg, None, session=session)
+    sample = np.zeros((64, 64, 3), dtype=np.uint8)
+    embedder.embed(sample)
+
+    assert embedder.spec.model_version == "test-model"
+    assert embedder.spec.preprocessing_version == "test-preproc-v2"
+    assert embedder.spec.metric == "cosine_distance"
+    assert session.calls[0].shape == (1, 3, 64, 64)
+    np.testing.assert_allclose(session.calls[0], -2.0)
+
+
+def test_repository_configs_produce_matching_preprocessing_spec():
+    config_dir = Path(__file__).resolve().parents[2] / "configs"
+    embedder = OnnxArcFaceEmbedder.from_config(
+        config_dir / "model.yaml", None, session=FakeSession()
+    )
+
+    assert embedder.spec.model_version == "buffalo_l-w600k_r50-1"
+    assert embedder.spec.preprocessing_version == "arcface-112-1"
+    assert embedder.spec.metric == "cosine_similarity"
 
 
 def test_batch_runs_once_and_keeps_order():

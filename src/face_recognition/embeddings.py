@@ -164,7 +164,7 @@ class FakeEmbedder:
 ARCFACE_INPUT_SIZE = (112, 112)  # (height, width) of an already aligned face
 ARCFACE_EMBEDDING_DIM = 512
 ARCFACE_MODEL_VERSION = "buffalo_l-w600k_r50-1"
-ARCFACE_PREPROCESSING_VERSION = "arcface-112-rgb-127.5-v1"
+ARCFACE_PREPROCESSING_VERSION = "arcface-112-1"
 _CHUNK = 1024 * 1024
 
 
@@ -201,17 +201,29 @@ class OnnxArcFaceEmbedder:
         model_version: str = ARCFACE_MODEL_VERSION,
         preprocessing_version: str = ARCFACE_PREPROCESSING_VERSION,
         dim: int = ARCFACE_EMBEDDING_DIM,
+        metric: str = "cosine_similarity",
+        input_size: int = ARCFACE_INPUT_SIZE[0],
+        mean: float = 127.5,
+        std: float = 127.5,
         session: Any = None,
     ):
+        if not isinstance(input_size, int) or input_size <= 0:
+            raise EmbeddingError("input_size must be a positive integer")
+        if not np.isfinite([mean, std]).all() or std <= 0:
+            raise EmbeddingError("preprocessing mean/std must be finite and std must be positive")
         self._spec = EmbeddingSpec(
             model_version=model_version,
             dim=dim,
             preprocessing_version=preprocessing_version,
+            metric=metric,
         )
+        self._input_size = input_size
+        self._mean = float(mean)
+        self._std = float(std)
         if session is None:
             session = self._open_verified_session(model_path, expected_sha256)
         self._session = session
-        self._input_name = self._check_io(session, dim)
+        self._input_name = self._check_io(session, dim, input_size)
 
     @staticmethod
     def _open_verified_session(model_path, expected_sha256):
@@ -235,13 +247,12 @@ class OnnxArcFaceEmbedder:
             raise EmbeddingError(f"Could not load model: {type(exc).__name__}") from exc
 
     @staticmethod
-    def _check_io(session: Any, dim: int) -> str:
+    def _check_io(session: Any, dim: int, input_size: int = ARCFACE_INPUT_SIZE[0]) -> str:
         inputs, outputs = session.get_inputs(), session.get_outputs()
         if len(inputs) != 1 or len(outputs) != 1:
             raise EmbeddingError("Model must have exactly one input and one output")
         shape = list(inputs[0].shape)
-        h, w = ARCFACE_INPUT_SIZE
-        if len(shape) != 4 or shape[1:] != [3, h, w]:
+        if len(shape) != 4 or shape[1:] != [3, input_size, input_size]:
             raise EmbeddingError(f"Unexpected model input shape: {shape}")
         out_shape = list(outputs[0].shape)
         if not out_shape or out_shape[-1] != dim:
@@ -252,15 +263,14 @@ class OnnxArcFaceEmbedder:
     def spec(self) -> EmbeddingSpec:
         return self._spec
 
-    @staticmethod
-    def _preprocess(face: np.ndarray) -> np.ndarray:
-        h, w = ARCFACE_INPUT_SIZE
+    def _preprocess(self, face: np.ndarray) -> np.ndarray:
+        h = w = self._input_size
         if not isinstance(face, np.ndarray) or face.dtype != np.uint8:
             raise EmbeddingError("Face must be a uint8 numpy array")
         if face.shape != (h, w, 3):
             raise EmbeddingError(f"Face must be an aligned {h}x{w}x3 BGR image, got {face.shape}")
         rgb = face[:, :, ::-1].astype(np.float32)
-        return ((rgb - 127.5) / 127.5).transpose(2, 0, 1)  # HWC -> CHW
+        return ((rgb - self._mean) / self._std).transpose(2, 0, 1)  # HWC -> CHW
 
     def embed(self, face: np.ndarray) -> Embedding:
         return self.embed_batch([face])[0]
@@ -280,14 +290,43 @@ class OnnxArcFaceEmbedder:
         return [Embedding(l2_normalize(row), self._spec) for row in raw]
 
     @classmethod
-    def from_config(cls, config_path: str | Path, model_path: str | Path | None) -> "OnnxArcFaceEmbedder":
-        """Build from configs/model.yaml; `model_path` normally comes from MODEL_PATH."""
+    def from_config(
+        cls,
+        config_path: str | Path,
+        model_path: str | Path | None,
+        *,
+        preprocessing_config_path: str | Path | None = None,
+        session: Any = None,
+    ) -> "OnnxArcFaceEmbedder":
+        """Build from model/preprocessing YAML; weights normally come from MODEL_PATH."""
         import yaml
 
-        cfg = yaml.safe_load(Path(config_path).read_text(encoding="utf-8"))["model"]
+        config_path = Path(config_path)
+        try:
+            model_cfg = yaml.safe_load(config_path.read_text(encoding="utf-8"))["model"]
+            preprocessing_path = (
+                Path(preprocessing_config_path)
+                if preprocessing_config_path
+                else config_path.with_name("preprocessing.yaml")
+            )
+            preprocessing_cfg = yaml.safe_load(preprocessing_path.read_text(encoding="utf-8"))["preprocessing"]
+            preprocessing_version = preprocessing_cfg["version"]
+            input_size = int(preprocessing_cfg["crop_size"])
+            mean = float(preprocessing_cfg["mean"])
+            std = float(preprocessing_cfg["std"])
+        except (OSError, KeyError, TypeError, ValueError, yaml.YAMLError) as exc:
+            raise EmbeddingError("Model or preprocessing config is missing or invalid") from exc
+        if not isinstance(preprocessing_version, str) or not preprocessing_version.strip():
+            raise EmbeddingError("preprocessing.version must be a non-empty string")
         return cls(
             model_path,
-            cfg.get("sha256"),
-            model_version=cfg["model_version"],
-            dim=int(cfg["embedding_dim"]),
+            model_cfg.get("sha256"),
+            model_version=model_cfg["model_version"],
+            preprocessing_version=preprocessing_version,
+            dim=int(model_cfg["embedding_dim"]),
+            metric=model_cfg.get("metric", "cosine_similarity"),
+            input_size=input_size,
+            mean=mean,
+            std=std,
+            session=session,
         )
