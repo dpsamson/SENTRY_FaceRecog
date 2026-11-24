@@ -13,3 +13,33 @@ preprocessing:
     - [56.0252, 71.7366]
     - [41.5493, 92.3655]
     - [70.7299, 92.2041]
+
+# ---- Phase 3 (Benedict): detection, quality gates, image limits ----
+# STARTING VALUES. Tune only on CALIBRATION sessions, never on evaluation data.
+detection:
+  detector: yunet
+  weights_env_var: DETECTOR_MODEL_PATH # path to the .onnx, kept OUTSIDE Git
+  weights_file: face_detection_yunet_2023mar.onnx
+  weights_sha256: "" # fill with scripts/model_checksum.py after license review
+  score_threshold: 0.7
+  nms_threshold: 0.3
+  top_k: 20
+
+quality:
+  min_face_px: 60 # smaller side of the face box
+  min_detector_score: 0.8
+  border_tolerance_px: 2 # face box/landmarks may touch the frame edge by this much
+  blur_eval_size: 112 # face crop is resized to this before the blur score
+  blur_min_laplacian_var: 30.0
+  exposure_mean_min: 45
+  exposure_mean_max: 215
+  max_clipped_fraction: 0.35 # share of face pixels <=5 or >=250
+  max_roll_deg: 25
+  max_yaw_ratio: 0.35 # |nose_x - eye_mid_x| / eye_distance
+  pitch_ratio_min: 0.30 # (nose_y - eye_mid_y) / (mouth_mid_y - eye_mid_y)
+  pitch_ratio_max: 0.70
+
+image_limits:
+  max_file_bytes: 15000000
+  max_pixels: 25000000
+  allowed_extensions: [".jpg", ".jpeg", ".png"]
