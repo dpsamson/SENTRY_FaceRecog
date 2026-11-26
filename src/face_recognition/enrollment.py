@@ -30,7 +30,7 @@ import numpy as np
 from .embeddings import Embedding, l2_normalize
 from .templates import InMemoryTemplateStore, TemplateRecord
 
-_USER_CODE = re.compile(r"^U00[1-7]$")
+_USER_CODE = re.compile(r"^U[0-9]{3,8}$")
 _TEMPLATE_NS = UUID("5b1b6f60-3a7e-4d63-9a43-0c1f7f6d2e11")  # fixed namespace for synthetic template IDs
 _FORBIDDEN_KEYS = {"vector", "embedding", "embeddings", "image", "images", "template_vector"}
 ENROLLMENT_STAGED = "enrollment_staged"

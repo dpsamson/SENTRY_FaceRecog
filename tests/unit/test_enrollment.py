@@ -1,5 +1,8 @@
 from dataclasses import replace
 from datetime import datetime, timezone
+import importlib.util
+import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -9,11 +12,12 @@ from face_recognition.enrollment import (
     EnrollmentError, EnrollmentNotApprovedError, EnrollmentSample, EnrollmentService,
     MockEnrollmentPort,
 )
+from face_recognition.synthetic import user_uuid
 from face_recognition.templates import InMemoryTemplateStore
 
 NOW = datetime(2026, 11, 24, 2, 0, tzinfo=timezone.utc)
 CODES = [f"U{n:03d}" for n in range(1, 8)]
-USER_MAP = {c: f"10000000-0000-4000-8000-{int(c[1:]):012d}" for c in CODES}
+USER_MAP = {c: user_uuid(int(c[1:])) for c in CODES}
 
 
 @pytest.fixture
@@ -254,3 +258,84 @@ def test_withdraw_requires_mapping_and_reference(service):
         service.withdraw("U999", "ref")
     with pytest.raises(EnrollmentError):
         service.withdraw("U001", "")
+
+
+def test_new_user_code_accepted_when_mapped_by_owner(store, port, embedder):
+    extended_map = {**USER_MAP, "U008": user_uuid(8), "U00012345": user_uuid(12345)}
+    svc = EnrollmentService(store=store, port=port, user_map=extended_map, clock=lambda: NOW)
+    res = svc.enroll("U008", samples(embedder, "U008"))
+    assert res.state == "activated" and res.user_code == "U008" and res.version == 1
+    assert store.active_for_user("U008") is not None
+
+
+@pytest.mark.parametrize("bad_code", ["", "ADMIN", "U1", "U12", "U123456789", "V007"])
+def test_invalid_user_code_in_map_refused(store, port, bad_code):
+    with pytest.raises(EnrollmentError):
+        EnrollmentService(
+            store=store,
+            port=port,
+            user_map={bad_code: user_uuid(1)},
+            clock=lambda: NOW,
+        )
+
+
+def _load_enroll_cli():
+    script = Path(__file__).resolve().parents[2] / "scripts" / "enroll_faces.py"
+    spec = importlib.util.spec_from_file_location("enroll_faces_cli", script)
+    mod = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_enroll_faces_cli_synthetic_and_withdraw(capsys):
+    cli = _load_enroll_cli()
+    rc = cli.main(["--mode", "synthetic", "--backend-mode", "mock", "--withdraw", "U005"])
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["source"] == "builtin_synthetic"
+    assert len(out["enrolled"]) == 7
+    assert out["active_templates"] == 6
+    assert out["withdrawals"][0]["user_code"] == "U005"
+    assert out["withdrawals"][0]["state"] == "revoked_acknowledged"
+
+
+@pytest.mark.parametrize("argv", [
+    ["--mode", "real", "--backend-mode", "mock"],
+    ["--mode", "synthetic", "--backend-mode", "real"],
+])
+def test_enroll_faces_cli_refuses_real_mode(argv, capsys):
+    cli = _load_enroll_cli()
+    assert cli.main(argv) == 2
+    assert "Refused:" in capsys.readouterr().err
+
+
+def test_enroll_faces_cli_manifest_mode(tmp_path, capsys):
+    cli = _load_enroll_cli()
+    records = [
+        {
+            "image_id": f"00000000-0000-4000-8000-{idx:012d}",
+            "user_code": "U008",
+            "capture_session": "session_001",
+            "captured_at": "2026-11-24T02:00:00Z",
+            "relative_path": f"raw/U008/session_001/00{idx}.jpg",
+            "sha256": "a" * 64,
+            "capture_conditions": {"lighting": "normal", "pose": "frontal", "camera_alias": "cam-1"},
+            "processing_status": "aligned",
+            "split": "enrollment",
+            "source_kind": "synthetic",
+            "approval_ref": "synthetic-fixture",
+            "approved_usage_scope": ["enrollment"],
+        }
+        for idx in range(1, 5)
+    ]
+    manifest = tmp_path / "dataset_manifest.synthetic.json"
+    manifest.write_text(json.dumps({"manifest_version": "face-private-1", "records": records}), encoding="utf-8")
+
+    rc = cli.main(["--mode", "synthetic", "--manifest", str(manifest), "--backend-mode", "mock"])
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["source"] == "manifest"
+    assert [e["user_code"] for e in out["enrolled"]] == ["U008"]
+    assert out["active_templates"] == 1
+    assert str(tmp_path) not in json.dumps(out)
