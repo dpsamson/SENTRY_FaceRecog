@@ -22,7 +22,7 @@ from typing import Sequence
 import numpy as np
 import yaml
 
-from face_recognition.charts import compute_roc_auc, compute_threshold_curve, write_evaluation_charts
+from face_recognition.charts import compute_roc_auc, compute_roc_curve, write_evaluation_charts
 from face_recognition.detection import FaceDetection
 from face_recognition.embeddings import FakeEmbedder
 from face_recognition.enrollment import EnrollmentSample, EnrollmentService, MockEnrollmentPort
@@ -196,7 +196,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     trials = build_pairwise_trials(probes, store.active_templates())
     pairwise = evaluate_pairwise(trials, policy.accept_threshold)
-    roc_auc = compute_roc_auc(compute_threshold_curve(trials))
+    roc_auc = compute_roc_auc(compute_roc_curve(trials))
     identification = evaluate_identification(
         matcher,
         probes,

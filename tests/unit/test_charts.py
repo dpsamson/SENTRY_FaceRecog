@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from face_recognition.charts import compute_roc_auc, compute_threshold_curve
+from face_recognition.charts import compute_roc_auc, compute_roc_curve, compute_threshold_curve
 from face_recognition.evaluation import PairwiseTrial
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -24,14 +24,15 @@ def _load_eval_cli():
     return mod
 
 
-def test_roc_auc_perfect_and_empty():
+def test_roc_auc_perfect_with_negative_impostors_and_empty():
     trials = [
         PairwiseTrial(0.95, True),
         PairwiseTrial(0.85, True),
+        PairwiseTrial(-0.40, False),
+        PairwiseTrial(-0.15, False),
         PairwiseTrial(0.10, False),
-        PairwiseTrial(0.20, False),
     ]
-    curve = compute_threshold_curve(trials, num_points=21)
+    curve = compute_roc_curve(trials)
     assert compute_roc_auc(curve) == pytest.approx(1.0)
     assert compute_roc_auc(compute_threshold_curve([], num_points=5)) is None
 
@@ -55,7 +56,9 @@ def test_evaluate_model_writes_four_valid_sanitized_svg_charts(tmp_path, capsys)
         "stage_latency.svg",
     ]
     assert out["charts_written"] == expected
+    assert out["pairwise_verification"]["roc_auc"] == pytest.approx(1.0)
     assert str(tmp_path) not in json.dumps(out)  # no private path leakage
+    assert "AUC = 1.0000" in (plot_dir / "roc_curve.svg").read_text(encoding="utf-8")
 
     for name in expected:
         svg_path = plot_dir / name

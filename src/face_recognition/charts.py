@@ -31,12 +31,23 @@ _PURPLE = "#7c3aed"
 def compute_threshold_curve(
     trials: Sequence[PairwiseTrial],
     num_points: int = 41,
+    *,
+    low: float = 0.0,
+    high: float = 1.0,
 ) -> list[PairwiseMetrics]:
-    """Evaluate pairwise FAR/FRR across evenly spaced cosine thresholds in [0.0, 1.0]."""
+    """Evaluate pairwise FAR/FRR across evenly spaced cosine thresholds in [low, high]."""
     if num_points < 2:
         raise ValueError("num_points must be >= 2")
-    thresholds = [i / (num_points - 1) for i in range(num_points)]
+    step = (high - low) / (num_points - 1)
+    thresholds = [low + i * step for i in range(num_points)]
     return [evaluate_pairwise(trials, t) for t in thresholds]
+
+
+def compute_roc_curve(trials: Sequence[PairwiseTrial], num_points: int = 81) -> list[PairwiseMetrics]:
+    """Evaluate full ROC curve across cosine range [-1.0, 1.0] plus strict upper endpoint."""
+    curve = compute_threshold_curve(trials, num_points=num_points, low=-1.0, high=1.0)
+    curve.append(evaluate_pairwise(trials, 1.0 + 1e-6))
+    return curve
 
 
 def compute_roc_auc(curve: Sequence[PairwiseMetrics]) -> float | None:
@@ -47,6 +58,7 @@ def compute_roc_auc(curve: Sequence[PairwiseMetrics]) -> float | None:
             pts.append((float(m.far), 1.0 - float(m.frr)))
     if len(pts) < 2:
         return None
+    pts.extend([(0.0, 0.0), (1.0, 1.0)])
     pts.sort(key=lambda p: (p[0], p[1]))
     area = 0.0
     for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
@@ -105,13 +117,12 @@ def render_roc_svg(
     # Random diagonal
     lines.append(f'<line x1="{left}" y1="{top + ph}" x2="{left + pw}" y2="{top}" stroke="#9ca3af" stroke-dasharray="5,5" stroke-width="1.2"/>')
 
-    pts = sorted(
-        [(float(m.far), 1.0 - float(m.frr)) for m in curve if m.far is not None and m.frr is not None],
-        key=lambda p: (p[0], p[1]),
-    )
+    pts = [(float(m.far), 1.0 - float(m.frr)) for m in curve if m.far is not None and m.frr is not None]
     if pts:
+        pts.extend([(0.0, 0.0), (1.0, 1.0)])
+        pts.sort(key=lambda p: (p[0], p[1]))
         poly = " ".join(f"{left + x * pw:.1f},{top + (1.0 - y) * ph:.1f}" for x, y in pts)
-        area_pts = f"{left:.1f},{top + ph:.1f} {poly} {left + pts[-1][0] * pw:.1f},{top + ph:.1f}"
+        area_pts = f"{left:.1f},{top + ph:.1f} {poly} {left + pw:.1f},{top + ph:.1f}"
         lines.append(f'<polygon points="{area_pts}" fill="{_BLUE}" fill-opacity="0.12"/>')
         lines.append(f'<polyline points="{poly}" fill="none" stroke="{_BLUE}" stroke-width="2.4"/>')
 
@@ -324,18 +335,19 @@ def write_evaluation_charts(
     """Write all 4 sanitized SVG charts to `output_dir` and return their filenames."""
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
-    curve = compute_threshold_curve(trials)
+    roc_curve = compute_roc_curve(trials)
+    threshold_curve = compute_threshold_curve(trials)
 
     files = {
         "roc_curve.svg": render_roc_svg(
-            curve,
+            roc_curve,
             operating_point=operating_point,
             split=identification.split,
             model_version=identification.model_version,
             protocol_only=identification.protocol_only,
         ),
         "far_frr_vs_threshold.svg": render_far_frr_svg(
-            curve,
+            threshold_curve,
             accept_threshold=accept_threshold,
             reject_threshold=reject_threshold,
             split=identification.split,
