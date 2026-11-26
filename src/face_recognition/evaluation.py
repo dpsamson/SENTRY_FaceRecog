@@ -8,9 +8,19 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import Any, Sequence
+from datetime import datetime, timedelta, timezone
+import platform
+import time
+from typing import Any, Callable, Sequence
 
-from .embeddings import Embedding
+import cv2
+import numpy as np
+
+from .alignment import align_face
+from .backend_client import MockFacePort
+from .detection import FaceDetection, FaceDetector, assess_quality, detect_faces
+from .embeddings import Embedder, Embedding
+from .events import build_face_event
 from .matching import (
     STATUS_MATCHED,
     STATUS_MULTIPLE_FACES,
@@ -22,6 +32,8 @@ from .matching import (
     RecognitionPolicy,
     cosine_similarity,
 )
+from .preprocessing import PreprocessingConfig
+from .synthetic import correlation_uuid, event_uuid
 from .templates import TemplateRecord
 
 VALID_SPLITS = ("calibration", "evaluation")
@@ -305,3 +317,151 @@ def sweep_calibration_thresholds(
     if split != "calibration":
         raise ValueError("Threshold tuning/sweeps are permitted on the 'calibration' split only")
     return [evaluate_pairwise(trials, t) for t in thresholds]
+
+
+# ------------------------------------------------------- Phase 10 profiling
+@dataclass(frozen=True)
+class LatencySummary:
+    """Sanitized percentile latency summary in milliseconds."""
+
+    count: int
+    p50_ms: float | None
+    p95_ms: float | None
+    max_ms: float | None
+    mean_ms: float | None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "count": self.count,
+            "p50_ms": round(self.p50_ms, 3) if self.p50_ms is not None else None,
+            "p95_ms": round(self.p95_ms, 3) if self.p95_ms is not None else None,
+            "max_ms": round(self.max_ms, 3) if self.max_ms is not None else None,
+            "mean_ms": round(self.mean_ms, 3) if self.mean_ms is not None else None,
+        }
+
+
+def summarize_latencies(samples_ms: Sequence[float]) -> LatencySummary:
+    """Compute p50, p95, max, and mean latency in milliseconds."""
+    if not samples_ms:
+        return LatencySummary(0, None, None, None, None)
+    arr = np.asarray(samples_ms, dtype=np.float64)
+    return LatencySummary(
+        count=int(arr.size),
+        p50_ms=float(np.percentile(arr, 50)),
+        p95_ms=float(np.percentile(arr, 95)),
+        max_ms=float(np.max(arr)),
+        mean_ms=float(np.mean(arr)),
+    )
+
+
+def hardware_metadata(runtime: str = "cpu") -> dict[str, str]:
+    """Record sanitized hardware/runtime environment for reproducible evaluation reports."""
+    return {
+        "runtime": runtime,
+        "platform": platform.platform(),
+        "machine": platform.machine(),
+        "processor": platform.processor() or "unknown",
+        "python_version": platform.python_version(),
+    }
+
+
+def _profile_frame(seed: int = 0, size: int = 240) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    base = np.full((size, size, 3), 128, dtype=np.uint8)
+    noise = rng.integers(-45, 46, size=(size, size, 3), dtype=np.int16)
+    img = np.clip(base.astype(np.int16) + noise, 25, 230).astype(np.uint8)
+    for k in range(30, size - 30, 14):
+        cv2.line(img, (k, 30), (k, size - 30), (60, 180, 120), 1)
+        cv2.line(img, (30, k), (size - 30, k), (180, 80, 160), 1)
+    return img
+
+
+def profile_pipeline_latency(
+    *,
+    detector: FaceDetector,
+    embedder: Embedder,
+    preprocessing: PreprocessingConfig,
+    matcher: FaceMatcher,
+    runs: int = 20,
+    monotonic: Callable[[], float] = time.perf_counter,
+    runtime: str = "cpu",
+) -> dict[str, Any]:
+    """Measure per-stage and end-to-end p50/p95 latencies across `runs` synthetic tasks."""
+    if runs < 1:
+        raise ValueError("runs must be >= 1")
+
+    det_ms: list[float] = []
+    align_ms: list[float] = []
+    emb_ms: list[float] = []
+    match_ms: list[float] = []
+    delivery_ms: list[float] = []
+    e2e_ms: list[float] = []
+    tasks_accepted = 0
+
+    now = datetime(2026, 11, 24, 2, 15, 0, tzinfo=timezone.utc)
+    clock = lambda: now
+
+    for idx in range(1, runs + 1):
+        frame = _profile_frame(seed=idx)
+        task = {
+            "correlation_id": correlation_uuid(idx),
+            "trigger_event_id": event_uuid(idx),
+            "gate_id": "gate-north",
+            "lane_id": "lane-car-in",
+            "direction": "entry",
+            "expires_at": (now + timedelta(seconds=60)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        backend = MockFacePort("face-entry-01", [task], clock)
+
+        t_start = monotonic()
+        t0 = monotonic()
+        det = detect_faces(frame, detector, max_pixels=preprocessing.limits.max_pixels)
+        if det.faces:
+            assess_quality(frame, det.faces[0], preprocessing.quality)
+        det_ms.append((monotonic() - t0) * 1000.0)
+
+        t0 = monotonic()
+        aligned = align_face(frame, det.faces[0].landmarks, preprocessing.template, crop_size=preprocessing.crop_size)
+        align_ms.append((monotonic() - t0) * 1000.0)
+
+        t0 = monotonic()
+        embedding = embedder.embed(aligned.image)
+        emb_ms.append((monotonic() - t0) * 1000.0)
+
+        t0 = monotonic()
+        res = matcher.match_embedding(embedding)
+        match_ms.append((monotonic() - t0) * 1000.0)
+
+        t0 = monotonic()
+        ev = build_face_event(
+            task=task,
+            producer_id="face-entry-01",
+            recognition_status=res.recognition_status,
+            face_count=res.face_count,
+            model_version=embedding.spec.model_version,
+            threshold_config_version=matcher.policy.threshold_config_version,
+            occurred_at=now,
+            similarity_score=res.similarity_score,
+            user_id=res.user_id,
+            face_template_id=res.face_template_id,
+        )
+        status, _ = backend.submit_face(ev)
+        delivery_ms.append((monotonic() - t0) * 1000.0)
+        e2e_ms.append((monotonic() - t_start) * 1000.0)
+        if status == 202:
+            tasks_accepted += 1
+
+    return {
+        "hardware": hardware_metadata(runtime=runtime),
+        "runs": runs,
+        "end_to_end_tasks_accepted": tasks_accepted,
+        "end_to_end_task_correctness": tasks_accepted / runs,
+        "stages": {
+            "detection": summarize_latencies(det_ms).to_dict(),
+            "alignment": summarize_latencies(align_ms).to_dict(),
+            "embedding": summarize_latencies(emb_ms).to_dict(),
+            "matching": summarize_latencies(match_ms).to_dict(),
+            "delivery": summarize_latencies(delivery_ms).to_dict(),
+            "end_to_end": summarize_latencies(e2e_ms).to_dict(),
+        },
+    }

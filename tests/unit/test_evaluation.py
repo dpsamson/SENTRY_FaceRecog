@@ -14,14 +14,19 @@ from face_recognition.evaluation import (
     ProbeSample,
     evaluate_identification,
     evaluate_pairwise,
+    profile_pipeline_latency,
+    summarize_latencies,
     sweep_calibration_thresholds,
 )
 from face_recognition.matching import FaceMatcher, RecognitionPolicy
+from face_recognition.preprocessing import PreprocessingConfig
 from face_recognition.synthetic import template_uuid, user_uuid
 from face_recognition.templates import InMemoryTemplateStore, TemplateRecord
+from face_recognition.utils import load_config
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 POLICY_YAML = REPO_ROOT / "configs" / "recognition_policy.yaml"
+ENTRY_YAML = REPO_ROOT / "configs" / "entry.example.yaml"
 NOW = datetime(2026, 11, 24, 2, 0, tzinfo=timezone.utc)
 
 
@@ -131,3 +136,33 @@ def test_evaluate_model_cli_refuses_real_mode(capsys):
     cli = _load_eval_cli()
     assert cli.main(["--mode", "real", "--split", "evaluation", "--policy", str(POLICY_YAML)]) == 2
     assert "Refused:" in capsys.readouterr().err
+
+
+def test_latency_summary_and_pipeline_profiling():
+    empty = summarize_latencies([])
+    assert empty.count == 0 and empty.p50_ms is None and empty.p95_ms is None
+
+    summary = summarize_latencies([1.0, 2.0, 3.0, 4.0, 5.0])
+    assert summary.count == 5 and summary.p50_ms == pytest.approx(3.0) and summary.max_ms == pytest.approx(5.0)
+
+    cli = _load_eval_cli()
+    preproc = PreprocessingConfig.from_config(load_config(ENTRY_YAML))
+    emb = FakeEmbedder(preprocessing_version=preproc.version)
+    store = cli._build_synthetic_gallery(emb)
+    pol = cli._load_policy_file(POLICY_YAML)
+    matcher = FaceMatcher(store, pol, spec=emb.spec)
+
+    prof = profile_pipeline_latency(
+        detector=cli._ProfileDetector(),
+        embedder=cli._ProfileEmbedder(emb),
+        preprocessing=preproc,
+        matcher=matcher,
+        runs=5,
+        runtime="cpu",
+    )
+    assert prof["runs"] == 5 and prof["end_to_end_tasks_accepted"] == 5
+    assert prof["hardware"]["runtime"] == "cpu"
+    for stage in ("detection", "alignment", "embedding", "matching", "delivery", "end_to_end"):
+        assert prof["stages"][stage]["count"] == 5
+        assert prof["stages"][stage]["p50_ms"] >= 0.0
+        assert prof["stages"][stage]["p95_ms"] >= prof["stages"][stage]["p50_ms"]
