@@ -43,7 +43,15 @@ from face_recognition.template_store import (
 from face_recognition.utils import ConfigError, load_config
 
 DEFAULT_CONFIG = Path(__file__).resolve().parents[1] / "configs" / "entry.example.yaml"
-_POSE_SEQUENCE = ("frontal", "left", "right", "up", "down", "frontal", "left", "right")
+_POSE_SEQUENCE = (
+    "frontal", "frontal",
+    "slight_left", "slight_left",
+    "far_left", "far_left",
+    "slight_right", "slight_right",
+    "far_right", "far_right",
+    "up", "up",
+    "down", "down",
+)
 
 
 def _synthetic_face_frame(seed: int = 0, size: int = 240) -> np.ndarray:
@@ -69,8 +77,28 @@ def _synthetic_detection_for_pose(pose_bin: str) -> FaceDetection:
     mouth_y = 152.0
     vertical = mouth_y - eye_mid_y  # 56 px
 
-    yaw_map = {"frontal": 0.0, "left": -0.20, "right": 0.20, "up": 0.0, "down": 0.0}
-    pitch_map = {"frontal": 0.50, "left": 0.50, "right": 0.50, "up": 0.36, "down": 0.64}
+    yaw_map = {
+        "frontal": 0.0,
+        "left": 0.20,
+        "right": -0.20,
+        "slight_left": 0.18,
+        "far_left": 0.32,
+        "slight_right": -0.18,
+        "far_right": -0.32,
+        "up": 0.0,
+        "down": 0.0,
+    }
+    pitch_map = {
+        "frontal": 0.54,
+        "left": 0.54,
+        "right": 0.54,
+        "slight_left": 0.54,
+        "far_left": 0.54,
+        "slight_right": 0.54,
+        "far_right": 0.54,
+        "up": 0.40,
+        "down": 0.64,
+    }
 
     nose_x = eye_mid_x + yaw_map[pose_bin] * eye_dist
     nose_y = eye_mid_y + pitch_map[pose_bin] * vertical

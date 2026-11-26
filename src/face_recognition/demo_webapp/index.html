@@ -127,7 +127,7 @@
   <section id="tab-register" class="tab-panel active">
     <div class="stepper">
       <div id="step1" class="step-item active"><strong>Step 1: Details &amp; Consent</strong>Enter code, name, consent &amp; click Start</div>
-      <div id="step2" class="step-item"><strong>Step 2: Capture 5 Poses</strong>Auto-captures frontal, left, right, up, down</div>
+      <div id="step2" class="step-item"><strong>Step 2: Capture 7 Poses</strong>2 captures per angle (14 total)</div>
       <div id="step3" class="step-item"><strong>Step 3: Finalize &amp; Check</strong>Drops outliers &amp; checks for duplicates</div>
       <div id="step4" class="step-item"><strong>Step 4: Verify &amp; Save</strong>Fresh probe confirms match &amp; encrypts</div>
     </div>
@@ -179,13 +179,15 @@
         <div id="regSynthBox" style="margin-top:12px;">
           <h3>Synthetic Pose Simulator</h3>
           <div class="row">
-            <button class="btn green" onclick="autoFillSynthPoses()">Auto-Capture All 5 Poses</button>
+            <button class="btn green" onclick="autoFillSynthPoses()">Auto-Capture All 7 Poses (14 samples)</button>
             <button class="btn amber" onclick="sendSynthPose('frontal', true)">+ Bystander Outlier</button>
           </div>
           <div class="row" style="margin-top:8px;">
             <button class="btn secondary" onclick="sendSynthPose('frontal')">Frontal</button>
-            <button class="btn secondary" onclick="sendSynthPose('left')">Left</button>
-            <button class="btn secondary" onclick="sendSynthPose('right')">Right</button>
+            <button class="btn secondary" onclick="sendSynthPose('slight_left')">Slight Left</button>
+            <button class="btn secondary" onclick="sendSynthPose('far_left')">Far Left</button>
+            <button class="btn secondary" onclick="sendSynthPose('slight_right')">Slight Right</button>
+            <button class="btn secondary" onclick="sendSynthPose('far_right')">Far Right</button>
             <button class="btn secondary" onclick="sendSynthPose('up')">Up</button>
             <button class="btn secondary" onclick="sendSynthPose('down')">Down</button>
           </div>
@@ -196,11 +198,13 @@
       <div class="card">
         <h2>Step 3 &amp; 4 — Progress &amp; Activation</h2>
         <div class="poses" id="poseChips">
-          <span class="pose-chip" data-pose="frontal">frontal</span>
-          <span class="pose-chip" data-pose="left">left</span>
-          <span class="pose-chip" data-pose="right">right</span>
-          <span class="pose-chip" data-pose="up">up</span>
-          <span class="pose-chip" data-pose="down">down</span>
+          <span class="pose-chip" data-pose="frontal">frontal (0/2)</span>
+          <span class="pose-chip" data-pose="slight_left">slight_left (0/2)</span>
+          <span class="pose-chip" data-pose="far_left">far_left (0/2)</span>
+          <span class="pose-chip" data-pose="slight_right">slight_right (0/2)</span>
+          <span class="pose-chip" data-pose="far_right">far_right (0/2)</span>
+          <span class="pose-chip" data-pose="up">up (0/2)</span>
+          <span class="pose-chip" data-pose="down">down (0/2)</span>
         </div>
         <div class="progress"><div id="regProgressBar"></div></div>
         <div id="regCountLabel" class="status-sub">No active session</div>
@@ -342,8 +346,13 @@ let consecutiveNoFace = 0;
 let prevMotionPixels = null;
 let policy = { accept_threshold: 0.65, reject_threshold: 0.45 };
 
+const POSE_ORDER = ["frontal", "slight_left", "far_left", "slight_right", "far_right", "up", "down"];
 const POSE_HINTS = {
   frontal: "Look STRAIGHT at the camera",
+  slight_left: "Turn head SLIGHTLY LEFT",
+  far_left: "Turn head FURTHER LEFT",
+  slight_right: "Turn head SLIGHTLY RIGHT",
+  far_right: "Turn head FURTHER RIGHT",
   left: "Turn head slightly LEFT",
   right: "Turn head slightly RIGHT",
   up: "Tilt chin slightly UP",
@@ -562,10 +571,9 @@ async function grantDemoConsent() {
 }
 
 function updatePoseUI(covered, missing, accepted, target, livePose = null, counts = {}, maxPerPose = 2) {
-  const poseOrder = ["frontal", "left", "right", "up", "down"];
   const cap = maxPerPose || 2;
   // Pick the first pose that hasn't filled its quota yet (prioritizing uncovered poses first)
-  currentExpectedPose = missing[0] || poseOrder.find(p => (counts[p] || 0) < cap) || null;
+  currentExpectedPose = missing[0] || POSE_ORDER.find(p => (counts[p] || 0) < cap) || null;
 
   document.querySelectorAll("#poseChips .pose-chip").forEach(chip => {
     const p = chip.dataset.pose;
@@ -576,10 +584,10 @@ function updatePoseUI(covered, missing, accepted, target, livePose = null, count
   });
   const pct = Math.min(100, Math.round((accepted / Math.max(1, target)) * 100));
   document.getElementById("regProgressBar").style.width = pct + "%";
-  document.getElementById("regCountLabel").textContent = "Accepted samples: " + accepted + " / " + target + " (max " + cap + " per angle; mismatched angles auto-discarded)";
+  document.getElementById("regCountLabel").textContent = "Accepted samples: " + accepted + " / " + target + " (2 per angle; mismatched angles auto-discarded)";
   if (livePose) {
     document.getElementById("livePoseReadout").textContent =
-      "Live pose ratios — yaw: " + livePose.yaw.toFixed(3) + " (L<-0.12, R>0.12) | pitch: " + livePose.pitch.toFixed(3) + " (UP<=0.46, DOWN>=0.55)";
+      "Live pose — yaw: " + livePose.yaw.toFixed(3) + " (slight>=0.12, far>=0.24) | pitch: " + livePose.pitch.toFixed(3) + " (UP<=0.49, DOWN>=0.59)";
   }
 
   const allPosesDone = missing.length === 0;
@@ -651,9 +659,11 @@ async function sendSynthPose(pose, bystander = false) {
 async function autoFillSynthPoses() {
   if (!regId) await startReg();
   if (!regId) return;
-  for (const p of ["frontal", "left", "right", "up", "down", "frontal", "left", "right"]) {
-    if (!regId) break;
-    await sendSynthPose(p, false);
+  for (const p of POSE_ORDER) {
+    for (let k = 0; k < 2; k++) {
+      if (!regId) break;
+      await sendSynthPose(p, false);
+    }
   }
 }
 
@@ -764,11 +774,11 @@ function detectMotion() {
   for (let i = 0, j = 0; i < data.length; i += 4, j++) {
     gray[j] = (data[i] + data[i + 1] + data[i + 2]) / 3;
   }
-  if (!prevMotionPixels) { prevMotionPixels = gray; return true; }
+  if (!prevMotionPixels) { prevMotionPixels = gray; return false; }
   let diff = 0;
   for (let i = 0; i < gray.length; i++) diff += Math.abs(gray[i] - prevMotionPixels[i]);
   prevMotionPixels = gray;
-  return (diff / gray.length) > 7.5;
+  return (diff / gray.length) > 10.0;
 }
 
 function setPowerPill(state, text) {

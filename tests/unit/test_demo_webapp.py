@@ -31,12 +31,12 @@ def test_demo_runtime_register_recognize_privacy_and_withdraw(tmp_path):
         consent_ref="synthetic-fixture",
     )
     rid = started["registration_id"]
-    for pose in ("frontal", "left", "right", "up", "down", "frontal"):
+    for pose in ("frontal", "slight_left", "far_left", "slight_right", "far_right", "up", "down"):
         fres = rt.submit_registration_frame(registration_id=rid, synthetic_pose=pose)
         assert fres["accepted"] is True
 
     fin = rt.finalize_registration(registration_id=rid)
-    assert fin["status"] == "ready_for_verification" and fin["samples_kept"] == 6
+    assert fin["status"] == "ready_for_verification" and fin["samples_kept"] == 7
 
     act = rt.verify_and_activate(registration_id=rid)
     assert act["verified"] is True

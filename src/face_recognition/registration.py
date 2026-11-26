@@ -36,7 +36,17 @@ from .templates import TemplateRecord
 
 _USER_CODE_RE = re.compile(r"^U[0-9]{3,8}$")
 SYNTHETIC_CONSENT_REF = "synthetic-fixture"
-VALID_POSE_BINS = ("frontal", "left", "right", "up", "down")
+VALID_POSE_BINS = (
+    "frontal",
+    "left",
+    "right",
+    "slight_left",
+    "far_left",
+    "slight_right",
+    "far_right",
+    "up",
+    "down",
+)
 
 
 class RegistrationError(ValueError):
@@ -91,12 +101,15 @@ class FileConsentRegistry:
 @dataclass(frozen=True)
 class PoseBinConfig:
     yaw_threshold: float = 0.12
-    pitch_up_threshold: float = 0.43
-    pitch_down_threshold: float = 0.57
+    yaw_far_threshold: float | None = None
+    pitch_up_threshold: float = 0.49
+    pitch_down_threshold: float = 0.59
 
     def __post_init__(self) -> None:
         if self.yaw_threshold <= 0:
             raise RegistrationError("pose_bins.yaw_threshold must be > 0")
+        if self.yaw_far_threshold is not None and self.yaw_far_threshold <= self.yaw_threshold:
+            raise RegistrationError("pose_bins.yaw_far_threshold must be > yaw_threshold")
         if self.pitch_up_threshold >= self.pitch_down_threshold:
             raise RegistrationError("pose_bins.pitch_up_threshold must be < pitch_down_threshold")
 
@@ -157,8 +170,11 @@ class RegistrationConfig:
             raise RegistrationError("'registration.pose_bins' must be a mapping")
         pose_bins = PoseBinConfig(
             yaw_threshold=float(pb.get("yaw_threshold", 0.12)),
-            pitch_up_threshold=float(pb.get("pitch_up_threshold", 0.43)),
-            pitch_down_threshold=float(pb.get("pitch_down_threshold", 0.57)),
+            yaw_far_threshold=(
+                float(pb["yaw_far_threshold"]) if pb.get("yaw_far_threshold") is not None else None
+            ),
+            pitch_up_threshold=float(pb.get("pitch_up_threshold", 0.49)),
+            pitch_down_threshold=float(pb.get("pitch_down_threshold", 0.59)),
         )
         return cls(
             min_samples=int(section["min_samples"]),
@@ -185,11 +201,20 @@ class RegistrationConfig:
 
 
 def classify_pose_bin(yaw_ratio: float, pitch_ratio: float, cfg: PoseBinConfig) -> str:
-    """Assign a face's landmark pose ratios to one of the five guided pose bins."""
+    """Assign a face's landmark pose ratios to a guided pose bin (unmirrored IP camera perspective).
+
+    On an unmirrored camera (e.g. Hikvision IP / rear camera), when the subject turns
+    their head to their LEFT, their nose shifts toward image-right (yaw_ratio > 0).
+    """
     if not (math.isfinite(yaw_ratio) and math.isfinite(pitch_ratio)):
         raise RegistrationError("Pose metrics must be finite")
-    if abs(yaw_ratio) >= cfg.yaw_threshold:
-        return "left" if yaw_ratio < 0 else "right"
+    if cfg.yaw_far_threshold is not None:
+        if abs(yaw_ratio) >= cfg.yaw_far_threshold:
+            return "far_left" if yaw_ratio > 0 else "far_right"
+        if abs(yaw_ratio) >= cfg.yaw_threshold:
+            return "slight_left" if yaw_ratio > 0 else "slight_right"
+    elif abs(yaw_ratio) >= cfg.yaw_threshold:
+        return "left" if yaw_ratio > 0 else "right"
     if pitch_ratio <= cfg.pitch_up_threshold:
         return "up"
     if pitch_ratio >= cfg.pitch_down_threshold:

@@ -31,7 +31,7 @@ from face_recognition.utils import load_config
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ENTRY_CONFIG = REPO_ROOT / "configs" / "entry.example.yaml"
 START = datetime(2026, 11, 24, 2, 0, 0, tzinfo=timezone.utc)
-ALL_POSES = ("frontal", "left", "right", "up", "down")
+ALL_POSES = ("frontal", "slight_left", "far_left", "slight_right", "far_right", "up", "down")
 
 
 def _good_frame(seed: int = 0, size: int = 240) -> np.ndarray:
@@ -50,8 +50,28 @@ def _det_for_pose(pose_bin: str) -> FaceDetection:
     right_eye = np.array([148.0, 96.0], dtype=np.float32)
     eye_dist = 56.0
     vertical = 56.0
-    yaw = {"frontal": 0.0, "left": -0.20, "right": 0.20, "up": 0.0, "down": 0.0}[pose_bin]
-    pitch = {"frontal": 0.50, "left": 0.50, "right": 0.50, "up": 0.36, "down": 0.64}[pose_bin]
+    yaw = {
+        "frontal": 0.0,
+        "left": 0.20,
+        "right": -0.20,
+        "slight_left": 0.18,
+        "far_left": 0.32,
+        "slight_right": -0.18,
+        "far_right": -0.32,
+        "up": 0.0,
+        "down": 0.0,
+    }[pose_bin]
+    pitch = {
+        "frontal": 0.54,
+        "left": 0.54,
+        "right": 0.54,
+        "slight_left": 0.54,
+        "far_left": 0.54,
+        "slight_right": 0.54,
+        "far_right": 0.54,
+        "up": 0.40,
+        "down": 0.64,
+    }[pose_bin]
     lm = np.array(
         [
             left_eye,
@@ -138,7 +158,7 @@ def _register_user(
     user_code: str,
     consent_ref: str = SYNTHETIC_CONSENT_REF,
     clock_box: list[datetime] | None = None,
-    count: int = 6,
+    count: int = 7,
 ):
     now = clock_box[0] if clock_box else START
     session = service.start_session(user_code, consent_ref, "op-01")
@@ -169,12 +189,23 @@ def _best_gallery_match(store: LocalProtectedTemplateStore, query: np.ndarray) -
 
 # --------------------------------------------------------------- unit checks
 def test_pose_bin_assignment():
-    cfg = PoseBinConfig(yaw_threshold=0.12, pitch_up_threshold=0.43, pitch_down_threshold=0.57)
-    assert classify_pose_bin(0.0, 0.50, cfg) == "frontal"
-    assert classify_pose_bin(-0.18, 0.50, cfg) == "left"
-    assert classify_pose_bin(0.18, 0.50, cfg) == "right"
-    assert classify_pose_bin(0.02, 0.38, cfg) == "up"
-    assert classify_pose_bin(-0.02, 0.62, cfg) == "down"
+    # Legacy 5-bin mode (unmirrored IP camera: subject turns left -> yaw > 0)
+    cfg5 = PoseBinConfig(yaw_threshold=0.12, yaw_far_threshold=None, pitch_up_threshold=0.43, pitch_down_threshold=0.57)
+    assert classify_pose_bin(0.0, 0.50, cfg5) == "frontal"
+    assert classify_pose_bin(0.18, 0.50, cfg5) == "left"
+    assert classify_pose_bin(-0.18, 0.50, cfg5) == "right"
+    assert classify_pose_bin(0.02, 0.38, cfg5) == "up"
+    assert classify_pose_bin(-0.02, 0.62, cfg5) == "down"
+
+    # 7-bin mode with slight & far left/right
+    cfg7 = PoseBinConfig(yaw_threshold=0.12, yaw_far_threshold=0.24, pitch_up_threshold=0.49, pitch_down_threshold=0.59)
+    assert classify_pose_bin(0.0, 0.54, cfg7) == "frontal"
+    assert classify_pose_bin(0.18, 0.54, cfg7) == "slight_left"
+    assert classify_pose_bin(0.30, 0.54, cfg7) == "far_left"
+    assert classify_pose_bin(-0.18, 0.54, cfg7) == "slight_right"
+    assert classify_pose_bin(-0.30, 0.54, cfg7) == "far_right"
+    assert classify_pose_bin(0.0, 0.45, cfg7) == "up"
+    assert classify_pose_bin(0.0, 0.62, cfg7) == "down"
 
 
 def test_consent_refusal_and_webcam_blocks_synthetic_fixture(
@@ -279,10 +310,10 @@ def test_minimum_count_and_pose_coverage_failures(preproc_cfg, reg_cfg, base_emb
     res1 = svc.finalize(s1)
     assert res1.status == "rejected" and res1.reason == "insufficient_samples"
 
-    # 5 frames all frontal (with per-pose cap disabled) -> missing left/right/up/down pose bins
+    # 7 frames all frontal (with per-pose cap disabled) -> missing other pose bins
     det2 = FakeDetector([_det_for_pose("frontal")])
     emb2 = ScriptedEmbedder(
-        [base_embedder.synthetic_embedding("U008", sample=i, noise=0.25) for i in range(10, 16)],
+        [base_embedder.synthetic_embedding("U008", sample=i, noise=0.25) for i in range(10, 18)],
         base_embedder.spec,
     )
     svc2 = RegistrationService(
@@ -290,16 +321,16 @@ def test_minimum_count_and_pose_coverage_failures(preproc_cfg, reg_cfg, base_emb
         config=replace(reg_cfg, max_samples_per_pose_bin=None), clock=lambda: START,
     )
     s2 = svc2.start_session("U008", SYNTHETIC_CONSENT_REF, "op-1")
-    for i in range(5):
+    for i in range(7):
         svc2.submit_frame(s2, _good_frame(i), START + timedelta(seconds=i + 1))
     res2 = svc2.finalize(s2)
     assert res2.status == "rejected" and res2.reason is not None and res2.reason.startswith("missing_pose_bins:")
 
 
 def test_outlier_bystander_dropped_and_template_normalized(preproc_cfg, reg_cfg, base_embedder, template_store):
-    # 5 consistent U008 samples + 1 bystander (U002) sample -> bystander dropped, 5 kept
+    # 7 consistent U008 samples + 1 bystander (U002) sample -> bystander dropped, 7 kept
     poses = list(ALL_POSES) + ["frontal", "frontal", "frontal"]
-    u8_samples = [base_embedder.synthetic_embedding("U008", sample=i, noise=0.25) for i in range(1, 6)]
+    u8_samples = [base_embedder.synthetic_embedding("U008", sample=i, noise=0.25) for i in range(1, 8)]
     bystander = base_embedder.synthetic_embedding("U002", sample=99, noise=0.05)
     probes = [base_embedder.synthetic_embedding("U008", sample=i, noise=0.2) for i in range(50, 52)]
 
@@ -310,11 +341,11 @@ def test_outlier_bystander_dropped_and_template_normalized(preproc_cfg, reg_cfg,
         config=reg_cfg, clock=lambda: START,
     )
     session = svc.start_session("U008", SYNTHETIC_CONSENT_REF, "op-1")
-    for i in range(6):
+    for i in range(8):
         assert svc.submit_frame(session, _good_frame(i), START + timedelta(seconds=i + 1)).accepted
     reg = svc.finalize(session)
     assert reg.status == "ready_for_verification"
-    assert reg.outliers_dropped == 1 and reg.samples_kept == 5
+    assert reg.outliers_dropped == 1 and reg.samples_kept == 7
     ver = svc.verify(session, [_good_frame(80), _good_frame(81)])
     assert ver.verified
     receipt = svc.activate(session)
@@ -376,7 +407,7 @@ def test_new_user_matches_existing_not_shadowed_and_near_duplicate_flagged(
     assert code1 == "U001" and sim1 > 0.85
 
     # Attempt to register U009 using U001's face -> near-duplicate flagged for review & blocked
-    dup_embs = [base_embedder.synthetic_embedding("U001", sample=20 + i, noise=0.2) for i in range(1, 7)]
+    dup_embs = [base_embedder.synthetic_embedding("U001", sample=20 + i, noise=0.2) for i in range(1, 9)]
     svc_dup = RegistrationService(
         detector=SequencedDetector([[_det_for_pose(p)] for p in poses]),
         embedder=ScriptedEmbedder(dup_embs, base_embedder.spec),
@@ -386,7 +417,7 @@ def test_new_user_matches_existing_not_shadowed_and_near_duplicate_flagged(
         clock=lambda: START,
     )
     s_dup = svc_dup.start_session("U009", SYNTHETIC_CONSENT_REF, "op-1")
-    for i in range(6):
+    for i in range(7):
         assert svc_dup.submit_frame(s_dup, _good_frame(i), START + timedelta(seconds=i + 1)).accepted
     dup_res = svc_dup.finalize(s_dup)
     assert dup_res.status == "review_required"

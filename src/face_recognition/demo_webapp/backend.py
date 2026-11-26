@@ -46,7 +46,7 @@ from ..utils import load_config
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CONFIG = REPO_ROOT / "configs" / "entry.example.yaml"
 STATIC_HTML = Path(__file__).resolve().parent / "index.html"
-_ALL_POSES = ("frontal", "left", "right", "up", "down")
+_ALL_POSES = ("frontal", "slight_left", "far_left", "slight_right", "far_right", "up", "down")
 
 
 def default_runtime_dir() -> Path:
@@ -103,8 +103,28 @@ def _synthetic_frame(seed: int = 1, size: int = 240) -> np.ndarray:
 def _synthetic_det_for_pose(pose_bin: str) -> FaceDetection:
     left_eye = np.array([92.0, 96.0], dtype=np.float32)
     right_eye = np.array([148.0, 96.0], dtype=np.float32)
-    yaw = {"frontal": 0.0, "left": -0.20, "right": 0.20, "up": 0.0, "down": 0.0}.get(pose_bin, 0.0)
-    pitch = {"frontal": 0.50, "left": 0.50, "right": 0.50, "up": 0.36, "down": 0.64}.get(pose_bin, 0.50)
+    yaw = {
+        "frontal": 0.0,
+        "left": 0.20,
+        "right": -0.20,
+        "slight_left": 0.18,
+        "far_left": 0.32,
+        "slight_right": -0.18,
+        "far_right": -0.32,
+        "up": 0.0,
+        "down": 0.0,
+    }.get(pose_bin, 0.0)
+    pitch = {
+        "frontal": 0.54,
+        "left": 0.54,
+        "right": 0.54,
+        "slight_left": 0.54,
+        "far_left": 0.54,
+        "slight_right": 0.54,
+        "far_right": 0.54,
+        "up": 0.40,
+        "down": 0.64,
+    }.get(pose_bin, 0.54)
     lm = np.array(
         [
             left_eye,
