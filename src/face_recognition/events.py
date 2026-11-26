@@ -13,7 +13,9 @@ from datetime import datetime, timezone
 
 SCHEMA_VERSION = "1.0.0"
 EVENT_TYPE = "face_observation"
+HEARTBEAT_EVENT_TYPE = "device_heartbeat"
 STATUSES = ("matched", "unknown", "uncertain", "no_face", "multiple_faces")
+HEARTBEAT_STATUSES = ("online", "degraded", "offline")
 SIMILARITY_METRIC = "cosine_similarity"
 
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -23,6 +25,9 @@ _DATA_REQUIRED = {"gate_id", "lane_id", "direction", "trigger_event_id", "recogn
                   "user_id", "face_template_id", "face_count", "similarity_metric",
                   "similarity_score", "model_version", "threshold_config_version"}
 _DATA_OPTIONAL = {"processing_duration_ms"}
+_HEARTBEAT_REQUIRED = {"status", "boot_id", "sequence_number", "uptime_seconds",
+                       "software_version", "capabilities"}
+_HEARTBEAT_OPTIONAL = {"last_error_code"}
 _TASK_KEYS = {"correlation_id", "trigger_event_id", "gate_id", "lane_id", "direction", "expires_at"}
 
 
@@ -150,4 +155,64 @@ def build_face_event(*, task: dict, producer_id: str, recognition_status: str, f
         "producer_id": producer_id, "correlation_id": task["correlation_id"], "data": data,
     }
     validate_face_event(event)
+    return event
+
+
+def validate_heartbeat_event(event: dict) -> None:
+    """Validate a candidate device_heartbeat event (§7.10). Safe health only; no biometrics."""
+    _need(isinstance(event, dict), "Event must be an object")
+    _need(set(event) == _ENVELOPE_KEYS, "Envelope fields do not match the contract")
+    _need(event["schema_version"] == SCHEMA_VERSION, "Unsupported schema_version")
+    _need(event["event_type"] == HEARTBEAT_EVENT_TYPE, "Wrong event_type")
+    _need(_uuid_ok(event["event_id"]), "event_id must be a lowercase UUID")
+    _need(event["correlation_id"] is None, "Heartbeat correlation_id must be null")
+    _need(isinstance(event["producer_id"], str) and bool(event["producer_id"]), "producer_id is required")
+    parse_utc(event["occurred_at"])
+
+    d = event["data"]
+    _need(isinstance(d, dict), "data must be an object")
+    _need(_HEARTBEAT_REQUIRED <= set(d) <= (_HEARTBEAT_REQUIRED | _HEARTBEAT_OPTIONAL),
+          "Heartbeat data fields do not match the contract")
+    _need(d["status"] in HEARTBEAT_STATUSES, "Invalid heartbeat status")
+    _need(_uuid_ok(d["boot_id"]), "boot_id must be a lowercase UUID")
+    seq = d["sequence_number"]
+    _need(isinstance(seq, int) and not isinstance(seq, bool) and seq >= 1,
+          "sequence_number must be an integer >= 1")
+    up = d["uptime_seconds"]
+    _need(_is_number(up) and math.isfinite(up) and up >= 0, "uptime_seconds must be >= 0")
+    _need(isinstance(d["software_version"], str) and bool(d["software_version"]),
+          "software_version is required")
+    caps = d["capabilities"]
+    _need(isinstance(caps, list) and all(isinstance(c, str) and bool(c) for c in caps),
+          "capabilities must be a list of non-empty strings")
+    if "last_error_code" in d and d["last_error_code"] is not None:
+        _need(isinstance(d["last_error_code"], str) and bool(d["last_error_code"]),
+              "last_error_code must be null or a non-empty string")
+
+
+def build_heartbeat_event(*, producer_id: str, status: str, boot_id: str, sequence_number: int,
+                          uptime_seconds: float, software_version: str, capabilities: list[str],
+                          occurred_at: datetime, last_error_code: str | None = None,
+                          event_id: str | None = None) -> dict:
+    """Build a validated device_heartbeat event (§7.10) with correlation_id=None."""
+    data: dict = {
+        "status": status,
+        "boot_id": boot_id,
+        "sequence_number": sequence_number,
+        "uptime_seconds": uptime_seconds,
+        "software_version": software_version,
+        "capabilities": list(capabilities),
+    }
+    if last_error_code is not None:
+        data["last_error_code"] = last_error_code
+    event = {
+        "schema_version": SCHEMA_VERSION,
+        "event_id": event_id or new_event_id(),
+        "event_type": HEARTBEAT_EVENT_TYPE,
+        "occurred_at": utc_iso(occurred_at),
+        "producer_id": producer_id,
+        "correlation_id": None,
+        "data": data,
+    }
+    validate_heartbeat_event(event)
     return event
