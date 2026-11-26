@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 
 from . import __version__
+from .inference import run_synthetic_demo
 from .utils import ConfigError, load_config
 
 
@@ -46,8 +48,9 @@ def main(argv: list[str] | None = None) -> int:
         print("CONFIG ERROR: --backend-mode does not match config backend_mode", file=sys.stderr)
         return 1
 
+    summary = run_synthetic_demo(config)
     print(f"face_recognition {__version__}: mock mode ready (device {config.get('device_id')}).")
-    print("Pipeline stages are not implemented yet.")
+    print(json.dumps(summary, indent=2))
     return 0
 
 
