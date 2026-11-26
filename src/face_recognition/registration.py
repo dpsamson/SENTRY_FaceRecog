@@ -106,6 +106,7 @@ class RegistrationConfig:
     min_samples: int = 5
     target_samples: int = 8
     max_samples: int = 10
+    max_samples_per_pose_bin: int | None = None
     session_timeout_seconds: float = 120.0
     min_frame_spacing_seconds: float = 0.5
     min_embedding_distance: float = 0.02
@@ -124,6 +125,8 @@ class RegistrationConfig:
             raise RegistrationError("min_samples must be >= 1")
         if self.target_samples < self.min_samples or self.max_samples < self.target_samples:
             raise RegistrationError("Require min_samples <= target_samples <= max_samples")
+        if self.max_samples_per_pose_bin is not None and self.max_samples_per_pose_bin < 1:
+            raise RegistrationError("max_samples_per_pose_bin must be >= 1 when set")
         if self.session_timeout_seconds <= 0:
             raise RegistrationError("session_timeout_seconds must be > 0")
         if self.min_frame_spacing_seconds < 0:
@@ -161,6 +164,11 @@ class RegistrationConfig:
             min_samples=int(section["min_samples"]),
             target_samples=int(section["target_samples"]),
             max_samples=int(section["max_samples"]),
+            max_samples_per_pose_bin=(
+                int(section["max_samples_per_pose_bin"])
+                if section.get("max_samples_per_pose_bin") is not None
+                else None
+            ),
             session_timeout_seconds=float(section["session_timeout_seconds"]),
             min_frame_spacing_seconds=float(section["min_frame_spacing_seconds"]),
             min_embedding_distance=float(section["min_embedding_distance"]),
@@ -223,6 +231,13 @@ class RegistrationSession:
     @property
     def covered_pose_bins(self) -> tuple[str, ...]:
         return tuple(sorted({s.pose_bin for s in self._samples}))
+
+    @property
+    def pose_bin_counts(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for s in self._samples:
+            counts[s.pose_bin] = counts.get(s.pose_bin, 0) + 1
+        return counts
 
     def clear_biometrics(self) -> None:
         self._samples.clear()
@@ -400,6 +415,8 @@ class RegistrationService:
         session: RegistrationSession,
         frame: np.ndarray,
         captured_at_utc: datetime,
+        *,
+        expected_pose_bin: str | None = None,
     ) -> FrameResult:
         """Quality-gate, classify pose, align, embed, and accept or reject one frame.
 
@@ -439,6 +456,14 @@ class RegistrationService:
             quality.metrics["pitch_ratio"],
             self._config.pose_bins,
         )
+        if expected_pose_bin is not None and pose_bin != expected_pose_bin:
+            return self._reject_frame(
+                session, f"wrong_pose:expected_{expected_pose_bin}_got_{pose_bin}", pose_bin
+            )
+        cap = self._config.max_samples_per_pose_bin
+        if cap is not None and session.pose_bin_counts.get(pose_bin, 0) >= cap:
+            return self._reject_frame(session, f"pose_bin_full:{pose_bin}", pose_bin)
+
         adds_new_pose = (
             pose_bin in self._config.required_pose_bins
             and pose_bin not in set(session.covered_pose_bins)
@@ -795,6 +820,16 @@ class RegistrationService:
         )
 
     # ------------------------------------------------------------------ cancel
+    def retake_pose(self, session: RegistrationSession, pose_bin: str) -> int:
+        """Drop all accepted samples for `pose_bin` so the registrant can retake that angle."""
+        if session.state != "capturing":
+            raise RegistrationError(f"Cannot retake pose in session state {session.state!r}")
+        if pose_bin not in VALID_POSE_BINS:
+            raise RegistrationError(f"Unknown pose bin: {pose_bin!r}")
+        before = len(session._samples)
+        session._samples = [s for s in session._samples if s.pose_bin != pose_bin]
+        return before - len(session._samples)
+
     def cancel(self, session: RegistrationSession) -> None:
         """Abort an in-progress session, discarding all in-memory biometric data."""
         session.clear_biometrics()

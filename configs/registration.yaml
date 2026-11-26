@@ -5,6 +5,7 @@ registration:
   min_samples: 5
   target_samples: 8
   max_samples: 10
+  max_samples_per_pose_bin: 2         # prevents one pose from filling max_samples before all 5 poses are covered
   session_timeout_seconds: 120.0
   min_frame_spacing_seconds: 0.5
   min_embedding_distance: 0.02        # 1 - cosine_similarity; rejects near-identical frames
@@ -18,8 +19,8 @@ registration:
     - down
   pose_bins:
     yaw_threshold: 0.12               # |yaw_ratio| >= 0.12 -> left/right
-    pitch_up_threshold: 0.43          # pitch_ratio <= 0.43 -> up
-    pitch_down_threshold: 0.57        # pitch_ratio >= 0.57 -> down
+    pitch_up_threshold: 0.46          # pitch_ratio <= 0.46 -> up (tuned for below-eye-level webcams)
+    pitch_down_threshold: 0.55        # pitch_ratio >= 0.55 -> down
   thresholds_calibrated: false        # MUST remain false until calibrated on held-out sessions
   consistency_min_similarity: 0.60    # uncalibrated placeholder (within-session outlier drop)
   duplicate_max_similarity: 0.70      # uncalibrated placeholder (cross-user duplicate flag)

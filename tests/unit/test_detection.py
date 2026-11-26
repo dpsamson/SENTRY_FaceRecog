@@ -86,8 +86,9 @@ def test_create_detector_requires_env_and_checksum(monkeypatch, raw_config, tmp_
         create_detector(raw_config)
     f = tmp_path / "w.onnx"
     f.write_bytes(b"x")
+    cfg_empty = {"detection": {**raw_config["detection"], "weights_sha256": ""}}
     with pytest.raises(DetectorLoadError, match="sha256"):
-        create_detector(raw_config, f)  # sha256 is empty in config
+        create_detector(cfg_empty, f)  # empty sha256 is refused
     cfg2 = {"detection": {**raw_config["detection"], "weights_sha256": "0" * 64}}
     with pytest.raises(DetectorLoadError, match="checksum"):
         create_detector(cfg2, f)

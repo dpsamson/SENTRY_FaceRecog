@@ -1,0 +1,895 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SENTRY Facial Recognition — Hybrid Demo</title>
+<style>
+  :root {
+    --bg: #0f172a; --card: #1e293b; --card2: #0b1220; --border: #334155;
+    --text: #f1f5f9; --muted: #94a3b8; --blue: #3b82f6; --green: #22c55e;
+    --amber: #f59e0b; --red: #ef4444; --purple: #a855f7;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 24px; background: #0b1220; border-bottom: 1px solid var(--border); }
+  .brand h1 { margin: 0; font-size: 18px; letter-spacing: 0.3px; }
+  .brand small { color: var(--muted); font-size: 12px; }
+  .controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .mode-switch { display: inline-flex; background: var(--card); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .mode-switch button { background: transparent; color: var(--muted); border: none; padding: 7px 14px; cursor: pointer; font-weight: 600; font-size: 13px; }
+  .mode-switch button.active { background: var(--blue); color: #fff; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--card); border: 1px solid var(--border); }
+  .pill.green { border-color: var(--green); color: #86efac; }
+  .pill.amber { border-color: var(--amber); color: #fde68a; }
+  .pill.red { border-color: var(--red); color: #fca5a5; }
+  .pill.blue { border-color: var(--blue); color: #93c5fd; }
+
+  nav.tabs { display: flex; gap: 6px; padding: 12px 24px 0; border-bottom: 1px solid var(--border); background: #0d1526; }
+  nav.tabs button { background: transparent; color: var(--muted); border: 1px solid transparent; border-bottom: none; padding: 10px 18px; cursor: pointer; font-weight: 600; font-size: 14px; border-radius: 8px 8px 0 0; }
+  nav.tabs button.active { background: var(--bg); color: var(--text); border-color: var(--border); }
+
+  main { max-width: 1240px; margin: 0 auto; padding: 18px 24px 40px; }
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+
+  /* Guided Stepper */
+  .stepper { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px; }
+  @media (max-width: 720px) { .stepper { grid-template-columns: 1fr 1fr; } }
+  .step-item { padding: 10px 12px; border-radius: 8px; background: var(--card); border: 1px solid var(--border); font-size: 12px; color: var(--muted); }
+  .step-item strong { display: block; font-size: 13px; color: var(--text); margin-bottom: 2px; }
+  .step-item.active { border-color: var(--blue); background: rgba(59,130,246,0.14); color: #bfdbfe; }
+  .step-item.done { border-color: var(--green); background: rgba(34,197,94,0.12); color: #86efac; }
+
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
+  .card h2 { margin: 0 0 12px; font-size: 16px; }
+  .card h3 { margin: 14px 0 8px; font-size: 12.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 4px; }
+  input, select { width: 100%; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--card2); color: var(--text); font-size: 13px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .row > * { flex: 1; min-width: 120px; }
+
+  button.btn { background: var(--blue); color: #fff; border: none; padding: 9px 14px; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 13px; }
+  button.btn:hover { filter: brightness(1.08); }
+  button.btn:disabled { opacity: 0.42; cursor: not-allowed; }
+  button.btn.secondary { background: #334155; }
+  button.btn.green { background: #16a34a; }
+  button.btn.amber { background: #d97706; }
+  button.btn.red { background: #dc2626; }
+
+  .prompt-bar { padding: 10px 14px; border-radius: 8px; background: rgba(59,130,246,0.16); border: 1px solid var(--blue); color: #dbeafe; font-size: 14px; font-weight: 700; text-align: center; margin-bottom: 10px; }
+  .prompt-bar.ready { background: rgba(34,197,94,0.16); border-color: var(--green); color: #bbf7d0; }
+
+  .video-wrap { position: relative; background: #020617; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; aspect-ratio: 4/3; display: flex; align-items: center; justify-content: center; }
+  .video-wrap video, .video-wrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+
+  .poses { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
+  .pose-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 6px; font-size: 12px; font-weight: 600; background: var(--card2); border: 1px solid var(--border); color: var(--muted); }
+  .pose-chip.done { background: rgba(34,197,94,0.16); border-color: var(--green); color: #86efac; }
+  .pose-chip button.retake { background: transparent; border: none; color: #fca5a5; cursor: pointer; font-size: 12px; padding: 0 2px; line-height: 1; }
+  .pose-chip button.retake:hover { color: #fff; }
+
+  .progress { height: 10px; background: var(--card2); border-radius: 999px; overflow: hidden; border: 1px solid var(--border); margin: 8px 0; }
+  .progress > div { height: 100%; background: var(--blue); width: 0%; transition: width 0.2s; }
+
+  .status-banner { padding: 16px; border-radius: 10px; border: 1px solid var(--border); background: var(--card2); margin-bottom: 14px; }
+  .status-big { font-size: 24px; font-weight: 800; margin: 4px 0; }
+  .status-sub { color: var(--muted); font-size: 13px; }
+  .status-matched .status-big { color: var(--green); }
+  .status-unknown .status-big { color: var(--red); }
+  .status-uncertain .status-big { color: var(--amber); }
+  .status-no_face .status-big { color: var(--muted); }
+  .status-multiple_faces .status-big { color: var(--purple); }
+
+  .meter-wrap { position: relative; height: 16px; background: #020617; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; margin: 8px 0 4px; }
+  .meter-fill { height: 100%; width: 0%; background: var(--blue); transition: width 0.2s; }
+  .meter-mark { position: absolute; top: 0; bottom: 0; width: 2px; }
+  .meter-labels { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+
+  pre.json { background: #020617; border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-size: 11.5px; overflow-x: auto; max-height: 240px; color: #cbd5e1; margin: 8px 0 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-size: 12px; text-transform: uppercase; }
+  .banner-warn { padding: 10px 14px; border-radius: 8px; background: rgba(245,158,11,0.12); border: 1px solid var(--amber); color: #fde68a; font-size: 12.5px; margin-bottom: 14px; }
+  .msg { font-size: 12.5px; margin-top: 8px; min-height: 18px; color: #93c5fd; }
+  .msg.err { color: #fca5a5; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>SENTRY Facial Recognition — Hybrid Demo</h1>
+    <small>Local mock harness &middot; AES-256-GCM encrypted templates outside Git &middot; Evidence only (never grants access)</small>
+  </div>
+  <div class="controls">
+    <div class="mode-switch">
+      <button id="btnModeSynthetic" class="active" onclick="setMode('synthetic')">Synthetic Demo</button>
+      <button id="btnModeWebcam" onclick="setMode('webcam')">Live Webcam</button>
+    </div>
+    <select id="cameraSelect" onchange="switchCamera()" style="display:none; width:auto; max-width:210px;"></select>
+    <span id="webcamBadge" class="pill amber">Checking weights...</span>
+    <span id="galleryBadge" class="pill blue">0 Active Templates</span>
+  </div>
+</header>
+
+<nav class="tabs">
+  <button class="active" onclick="openTab('register', this)">1. Register Face</button>
+  <button onclick="openTab('recognize', this)">2. Test Recognition</button>
+  <button onclick="openTab('gallery', this)">3. Enrolled Gallery &amp; Withdrawal</button>
+</nav>
+
+<main>
+  <div id="webcamWarning" class="banner-warn" style="display:none;"></div>
+
+  <!-- TAB 1: REGISTER -->
+  <section id="tab-register" class="tab-panel active">
+    <div class="stepper">
+      <div id="step1" class="step-item active"><strong>Step 1: Details &amp; Consent</strong>Enter code, name, consent &amp; click Start</div>
+      <div id="step2" class="step-item"><strong>Step 2: Capture 5 Poses</strong>Auto-captures frontal, left, right, up, down</div>
+      <div id="step3" class="step-item"><strong>Step 3: Finalize &amp; Check</strong>Drops outliers &amp; checks for duplicates</div>
+      <div id="step4" class="step-item"><strong>Step 4: Verify &amp; Save</strong>Fresh probe confirms match &amp; encrypts</div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h2>Step 1 &amp; 2 — Registration Capture</h2>
+        <div class="row">
+          <div>
+            <label>User Code (U001–U99999999)</label>
+            <input id="regUserCode" value="U008" />
+          </div>
+          <div>
+            <label>Display Name (stored locally outside Git)</label>
+            <input id="regDisplayName" value="Engr. Demo User" />
+          </div>
+        </div>
+        <div class="row">
+          <div>
+            <label>Consent Reference</label>
+            <input id="regConsentRef" value="synthetic-fixture" />
+          </div>
+          <div>
+            <label>Operator Ref</label>
+            <input id="regOperatorRef" value="guard-admin-01" />
+          </div>
+        </div>
+        <div class="row" style="margin-top:10px;">
+          <button id="btnGrantConsent" class="btn secondary" style="display:none;" onclick="grantDemoConsent()">Record Local Consent</button>
+          <button id="btnRegStart" class="btn" onclick="startReg()">Start Registration</button>
+          <button id="btnRegCancel" class="btn red" onclick="cancelReg()" disabled>Cancel</button>
+        </div>
+
+        <div id="regWebcamBox" style="display:none; margin-top:12px;">
+          <div id="posePromptBar" class="prompt-bar">Click "Record Local Consent" (first time), then "Start Registration"</div>
+          <div class="video-wrap">
+            <video id="regVideo" autoplay playsinline muted></video>
+            <canvas id="regOverlay"></canvas>
+          </div>
+          <div class="row" style="margin-top:10px;">
+            <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer;">
+              <input id="chkAutoCapture" type="checkbox" checked style="width:auto;" onchange="onAutoCaptureToggle()" />
+              Auto-Capture poses (hands-free)
+            </label>
+            <button id="btnRegCaptureCam" class="btn secondary" onclick="captureRegWebcamFrame()" disabled>Manual Capture</button>
+          </div>
+        </div>
+
+        <div id="regSynthBox" style="margin-top:12px;">
+          <h3>Synthetic Pose Simulator</h3>
+          <div class="row">
+            <button class="btn green" onclick="autoFillSynthPoses()">Auto-Capture All 5 Poses</button>
+            <button class="btn amber" onclick="sendSynthPose('frontal', true)">+ Bystander Outlier</button>
+          </div>
+          <div class="row" style="margin-top:8px;">
+            <button class="btn secondary" onclick="sendSynthPose('frontal')">Frontal</button>
+            <button class="btn secondary" onclick="sendSynthPose('left')">Left</button>
+            <button class="btn secondary" onclick="sendSynthPose('right')">Right</button>
+            <button class="btn secondary" onclick="sendSynthPose('up')">Up</button>
+            <button class="btn secondary" onclick="sendSynthPose('down')">Down</button>
+          </div>
+        </div>
+        <div id="regMsg" class="msg"></div>
+      </div>
+
+      <div class="card">
+        <h2>Step 3 &amp; 4 — Progress &amp; Activation</h2>
+        <div class="poses" id="poseChips">
+          <span class="pose-chip" data-pose="frontal">frontal</span>
+          <span class="pose-chip" data-pose="left">left</span>
+          <span class="pose-chip" data-pose="right">right</span>
+          <span class="pose-chip" data-pose="up">up</span>
+          <span class="pose-chip" data-pose="down">down</span>
+        </div>
+        <div class="progress"><div id="regProgressBar"></div></div>
+        <div id="regCountLabel" class="status-sub">No active session</div>
+        <div id="livePoseReadout" class="status-sub" style="margin-top:4px;"></div>
+
+        <div class="row" style="margin-top:14px;">
+          <button id="btnRegFinalize" class="btn amber" onclick="finalizeReg()" disabled>Step 3: Finalize &amp; Check Duplicates</button>
+          <button id="btnRegVerify" class="btn green" onclick="verifyAndActivate()" disabled>Step 4: Verify Probe &amp; Activate</button>
+        </div>
+
+        <h3>Non-Biometric Receipt / Status</h3>
+        <pre id="regJson" class="json">{ "status": "idle" }</pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2: RECOGNIZE -->
+  <section id="tab-recognize" class="tab-panel">
+    <div class="grid">
+      <div class="card">
+        <h2>Live Recognition &amp; Resource-Saver</h2>
+        <div class="row" style="margin-bottom:10px;">
+          <span id="powerPill" class="pill blue">IDLE — Not scanning</span>
+          <span id="savedPill" class="pill green">Saved heavy embeddings: 0</span>
+        </div>
+
+        <div class="row" style="margin-bottom:10px;">
+          <button id="btnToggleCont" class="btn green" onclick="toggleContinuous()">Start Continuous Scanning</button>
+          <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer;">
+            <input id="chkAutoPause" type="checkbox" checked style="width:auto;" />
+            Auto-Pause on No Face (low CPU)
+          </label>
+        </div>
+
+        <div class="row" style="margin-bottom:10px;">
+          <div>
+            <label>Entry Gate Lane</label>
+            <select id="recLane">
+              <option value="lane-car-in">Car Entry (lane-car-in)</option>
+              <option value="lane-moto-in">Motorcycle Entry (lane-moto-in)</option>
+            </select>
+          </div>
+          <div style="align-self:end;">
+            <button class="btn" onclick="runSingleRecognize()">Simulate Single Gate Task</button>
+          </div>
+        </div>
+
+        <div id="recWebcamBox" style="display:none;">
+          <div class="video-wrap">
+            <video id="recVideo" autoplay playsinline muted></video>
+            <canvas id="recOverlay"></canvas>
+          </div>
+          <canvas id="motionCanvas" width="64" height="48" style="display:none;"></canvas>
+        </div>
+
+        <div id="recSynthBox">
+          <h3>Synthetic Gate Scenario</h3>
+          <div class="row">
+            <div>
+              <label>Scenario</label>
+              <select id="synthScenario" onchange="onScenarioChange()">
+                <option value="registered">Registered User (pick below)</option>
+                <option value="unknown">Unknown Person (U099)</option>
+                <option value="no_face">No Face (triggers Auto-Pause)</option>
+                <option value="multiple_faces">Multiple Faces (2 faces)</option>
+                <option value="low_quality">Poor Quality / Blurry</option>
+              </select>
+            </div>
+            <div id="synthUserWrap">
+              <label>Simulated Registered Person</label>
+              <select id="synthUserSelect"></select>
+            </div>
+          </div>
+        </div>
+        <div id="recMsg" class="msg"></div>
+      </div>
+
+      <div class="card">
+        <h2>Recognition Output</h2>
+        <div id="statusCard" class="status-banner status-no_face">
+          <div class="status-sub">Candidate Recognition Result</div>
+          <div id="outName" class="status-big">Waiting for frame...</div>
+          <div id="outMeta" class="status-sub">Status: — | Faces: 0 | Latency: —</div>
+        </div>
+
+        <h3>Cosine Similarity Score (not a probability)</h3>
+        <div class="meter-wrap">
+          <div id="simFill" class="meter-fill"></div>
+          <div id="markReject" class="meter-mark" style="background:var(--amber); left:72.5%;" title="reject_threshold"></div>
+          <div id="markAccept" class="meter-mark" style="background:var(--green); left:82.5%;" title="accept_threshold"></div>
+        </div>
+        <div class="meter-labels">
+          <span>-1.00</span>
+          <span id="simText">Score: — | Margin: —</span>
+          <span>+1.00</span>
+        </div>
+
+        <h3>Wire <code>face_observation</code> JSON (UUID-only, no names/biometrics)</h3>
+        <pre id="wireJson" class="json">{}</pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: GALLERY -->
+  <section id="tab-gallery" class="tab-panel">
+    <div class="card">
+      <div class="row" style="justify-content:space-between; margin-bottom:12px;">
+        <h2 style="margin:0;">Enrolled Gallery &amp; Withdrawal (T32)</h2>
+        <div class="row" style="flex:0 0 auto;">
+          <button id="btnSeedCohort" class="btn secondary" onclick="seedCohort()">Seed Demo Users (U001, U002, U007)</button>
+          <button class="btn" onclick="refreshGallery()">Refresh</button>
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Display Name</th><th>User Code</th><th>Version</th><th>Status</th><th>Samples</th><th>Created (UTC)</th><th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="galleryBody"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<script>
+let currentMode = "synthetic";
+let webcamReady = false;
+let regId = null;
+let regTarget = 8;
+let regMin = 5;
+let regAutoTimer = null;
+let regBusy = false;
+let currentExpectedPose = "frontal";
+let mediaStream = null;
+let contTimer = null;
+let isStandby = false;
+let consecutiveNoFace = 0;
+let prevMotionPixels = null;
+let policy = { accept_threshold: 0.65, reject_threshold: 0.45 };
+
+const POSE_HINTS = {
+  frontal: "Look STRAIGHT at the camera",
+  left: "Turn head slightly LEFT",
+  right: "Turn head slightly RIGHT",
+  up: "Tilt chin slightly UP",
+  down: "Tilt chin slightly DOWN",
+};
+
+async function api(path, body = null) {
+  const opts = body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {};
+  const res = await fetch(path, opts);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || "Request failed");
+  return data;
+}
+
+function setStepper(activeStep) {
+  for (let i = 1; i <= 4; i++) {
+    const el = document.getElementById("step" + i);
+    el.classList.remove("active", "done");
+    if (i < activeStep) el.classList.add("done");
+    else if (i === activeStep) el.classList.add("active");
+  }
+}
+
+function openTab(name, btn) {
+  if (name !== "register") stopRegAutoCapture();
+  if (name !== "recognize") stopContinuous();
+  document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
+  document.querySelectorAll("nav.tabs button").forEach(b => b.classList.remove("active"));
+  document.getElementById("tab-" + name).classList.add("active");
+  btn.classList.add("active");
+  if (name === "gallery" || name === "recognize") refreshGallery();
+  if (currentMode === "webcam") ensureWebcam();
+}
+
+async function setMode(mode) {
+  stopContinuous();
+  stopRegAutoCapture();
+  currentMode = mode;
+  document.getElementById("btnModeSynthetic").classList.toggle("active", mode === "synthetic");
+  document.getElementById("btnModeWebcam").classList.toggle("active", mode === "webcam");
+
+  const isCam = mode === "webcam";
+  document.getElementById("regWebcamBox").style.display = isCam ? "block" : "none";
+  document.getElementById("regSynthBox").style.display = isCam ? "none" : "block";
+  document.getElementById("recWebcamBox").style.display = isCam ? "block" : "none";
+  document.getElementById("recSynthBox").style.display = isCam ? "none" : "block";
+  document.getElementById("btnGrantConsent").style.display = isCam ? "inline-block" : "none";
+  document.getElementById("btnSeedCohort").style.display = isCam ? "none" : "inline-block";
+  document.getElementById("cameraSelect").style.display = isCam ? "inline-block" : "none";
+  document.getElementById("regConsentRef").value = isCam ? "consent-u008-2026" : "synthetic-fixture";
+
+  if (isCam) {
+    await ensureWebcam();
+  } else {
+    stopWebcam();
+  }
+  await refreshStatus();
+  await refreshGallery();
+}
+
+async function populateCameras() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  const cams = devices.filter(d => d.kind === "videoinput");
+  const sel = document.getElementById("cameraSelect");
+  const prev = sel.value;
+  sel.innerHTML = "";
+  cams.forEach((c, idx) => {
+    const opt = document.createElement("option");
+    opt.value = c.deviceId;
+    opt.textContent = c.label || ("Camera " + (idx + 1));
+    sel.appendChild(opt);
+  });
+  if (prev && cams.some(c => c.deviceId === prev)) sel.value = prev;
+}
+
+async function ensureWebcam(deviceId = null) {
+  if (mediaStream && !deviceId) return;
+  stopWebcam();
+  try {
+    const videoConstraints = deviceId
+      ? { deviceId: { exact: deviceId }, width: 640, height: 480 }
+      : { width: 640, height: 480 };
+    mediaStream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
+    document.getElementById("regVideo").srcObject = mediaStream;
+    document.getElementById("recVideo").srcObject = mediaStream;
+    await populateCameras();
+  } catch (err) {
+    setMsg("recMsg", "Webcam permission denied or unavailable: " + err.message, true);
+  }
+}
+
+async function switchCamera() {
+  const id = document.getElementById("cameraSelect").value;
+  if (id) await ensureWebcam(id);
+}
+
+function stopWebcam() {
+  if (mediaStream) {
+    mediaStream.getTracks().forEach(t => t.stop());
+    mediaStream = null;
+  }
+}
+
+function grabVideoDataUrl(videoId) {
+  const v = document.getElementById(videoId);
+  const c = document.createElement("canvas");
+  c.width = v.videoWidth || 640;
+  c.height = v.videoHeight || 480;
+  c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", 0.85);
+}
+
+function drawBox(canvasId, videoId, box, color = "#22c55e") {
+  const c = document.getElementById(canvasId);
+  const v = document.getElementById(videoId);
+  c.width = v.videoWidth || 640;
+  c.height = v.videoHeight || 480;
+  const ctx = c.getContext("2d");
+  ctx.clearRect(0, 0, c.width, c.height);
+  if (!box) return;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(box[0], box[1], box[2], box[3]);
+}
+
+function setMsg(id, text, isErr = false) {
+  const el = document.getElementById(id);
+  el.textContent = text;
+  el.className = isErr ? "msg err" : "msg";
+}
+
+function setPromptBar(text, isReady = false) {
+  const bar = document.getElementById("posePromptBar");
+  if (!bar) return;
+  bar.textContent = text;
+  bar.className = isReady ? "prompt-bar ready" : "prompt-bar";
+}
+
+async function refreshStatus() {
+  const st = await api("/api/status");
+  webcamReady = st.webcam_ready;
+  policy = st.policy;
+  regTarget = st.registration.target_samples;
+  regMin = st.registration.min_samples;
+
+  const wb = document.getElementById("webcamBadge");
+  wb.textContent = webcamReady ? "ONNX Weights: Ready" : "ONNX Weights: Not Configured";
+  wb.className = webcamReady ? "pill green" : "pill amber";
+
+  const warn = document.getElementById("webcamWarning");
+  if (currentMode === "webcam" && !webcamReady) {
+    warn.style.display = "block";
+    warn.textContent = "Live Webcam ONNX weights are not configured yet (" + st.webcam_status + "). Set DETECTOR_MODEL_PATH, weights_sha256 in configs/preprocessing.yaml, and MODEL_PATH in .env, or switch to Synthetic Demo mode.";
+  } else {
+    warn.style.display = "none";
+  }
+
+  const count = currentMode === "synthetic" ? st.counts.synthetic_active : st.counts.webcam_active;
+  document.getElementById("galleryBadge").textContent = count + " Active Template" + (count === 1 ? "" : "s");
+  document.getElementById("savedPill").textContent = "Saved heavy embeddings: " + st.counts.saved_heavy_embeddings;
+
+  document.getElementById("markReject").style.left = (((policy.reject_threshold + 1) / 2) * 100) + "%";
+  document.getElementById("markAccept").style.left = (((policy.accept_threshold + 1) / 2) * 100) + "%";
+}
+
+async function refreshGallery() {
+  const data = await api("/api/gallery?mode=" + currentMode);
+  const tbody = document.getElementById("galleryBody");
+  const sel = document.getElementById("synthUserSelect");
+  tbody.innerHTML = "";
+  sel.innerHTML = "";
+
+  if (!data.users.length) {
+    tbody.innerHTML = '<tr><td colspan="7" style="color:var(--muted);">No users registered yet in ' + currentMode + ' mode.</td></tr>';
+    sel.innerHTML = '<option value="">(No active users)</option>';
+    return;
+  }
+  for (const u of data.users) {
+    const tr = document.createElement("tr");
+    const statusPill = u.active ? '<span class="pill green">' + u.status + '</span>' : '<span class="pill red">' + u.status + '</span>';
+    tr.innerHTML =
+      "<td><strong>" + u.display_name + "</strong></td>" +
+      "<td><code>" + u.user_code + "</code></td>" +
+      "<td>v" + u.template_version + "</td>" +
+      "<td>" + statusPill + "</td>" +
+      "<td>" + u.sample_count + "</td>" +
+      "<td>" + u.created_at + "</td>" +
+      '<td>' + (u.active ? '<button class="btn red" onclick="withdrawUser(\'' + u.user_code + '\')">Withdraw (T32)</button>' : "—") + "</td>";
+    tbody.appendChild(tr);
+
+    if (u.active) {
+      const opt = document.createElement("option");
+      opt.value = u.user_code;
+      opt.textContent = u.display_name + " (" + u.user_code + ")";
+      sel.appendChild(opt);
+    }
+  }
+  await refreshStatus();
+}
+
+async function seedCohort() {
+  const res = await api("/api/seed_synthetic", {});
+  setMsg("regMsg", "Seeded synthetic users: " + (res.seeded.join(", ") || "already seeded"));
+  await refreshGallery();
+}
+
+async function grantDemoConsent() {
+  try {
+    const res = await api("/api/consent/grant", {
+      user_code: document.getElementById("regUserCode").value.trim(),
+      consent_ref: document.getElementById("regConsentRef").value.trim(),
+    });
+    setMsg("regMsg", "Local consent recorded for " + res.user_code + " (" + res.consent_ref + ")");
+  } catch (e) { setMsg("regMsg", e.message, true); }
+}
+
+function updatePoseUI(covered, missing, accepted, target, livePose = null, counts = {}, maxPerPose = 2) {
+  const poseOrder = ["frontal", "left", "right", "up", "down"];
+  const cap = maxPerPose || 2;
+  // Pick the first pose that hasn't filled its quota yet (prioritizing uncovered poses first)
+  currentExpectedPose = missing[0] || poseOrder.find(p => (counts[p] || 0) < cap) || null;
+
+  document.querySelectorAll("#poseChips .pose-chip").forEach(chip => {
+    const p = chip.dataset.pose;
+    const c = counts[p] || 0;
+    const isDone = c >= cap;
+    chip.classList.toggle("done", isDone);
+    chip.textContent = p + " (" + c + "/" + cap + ")";
+  });
+  const pct = Math.min(100, Math.round((accepted / Math.max(1, target)) * 100));
+  document.getElementById("regProgressBar").style.width = pct + "%";
+  document.getElementById("regCountLabel").textContent = "Accepted samples: " + accepted + " / " + target + " (max " + cap + " per angle; mismatched angles auto-discarded)";
+  if (livePose) {
+    document.getElementById("livePoseReadout").textContent =
+      "Live pose ratios — yaw: " + livePose.yaw.toFixed(3) + " (L<-0.12, R>0.12) | pitch: " + livePose.pitch.toFixed(3) + " (UP<=0.46, DOWN>=0.55)";
+  }
+
+  const allPosesDone = missing.length === 0;
+  const readyToFinalize = allPosesDone && accepted >= regMin;
+  document.getElementById("btnRegFinalize").disabled = !readyToFinalize;
+
+  if (allPosesDone && accepted >= target) {
+    setPromptBar("Capture complete! Click 'Step 3: Finalize & Check Duplicates'", true);
+    setStepper(3);
+    stopRegAutoCapture();
+  } else if (currentExpectedPose) {
+    const c = counts[currentExpectedPose] || 0;
+    setPromptBar("Hold pose: " + (POSE_HINTS[currentExpectedPose] || currentExpectedPose) + " (" + c + "/" + cap + ")", false);
+  } else {
+    setPromptBar("All poses covered! Click 'Step 3: Finalize & Check Duplicates'", true);
+  }
+}
+
+function startRegAutoCapture() {
+  stopRegAutoCapture();
+  if (currentMode !== "webcam" || !regId || !document.getElementById("chkAutoCapture").checked) return;
+  regAutoTimer = setInterval(() => {
+    if (!regBusy && regId) captureRegWebcamFrame();
+  }, 600);
+}
+
+function stopRegAutoCapture() {
+  if (regAutoTimer) { clearInterval(regAutoTimer); regAutoTimer = null; }
+}
+
+function onAutoCaptureToggle() {
+  if (document.getElementById("chkAutoCapture").checked) startRegAutoCapture();
+  else stopRegAutoCapture();
+}
+
+async function startReg() {
+  try {
+    const res = await api("/api/register/start", {
+      mode: currentMode,
+      user_code: document.getElementById("regUserCode").value.trim(),
+      display_name: document.getElementById("regDisplayName").value.trim(),
+      consent_ref: document.getElementById("regConsentRef").value.trim(),
+      operator_ref: document.getElementById("regOperatorRef").value.trim(),
+    });
+    regId = res.registration_id;
+    regTarget = res.target_samples;
+    regMin = res.min_samples;
+    setStepper(2);
+    updatePoseUI([], res.required_pose_bins, 0, regTarget);
+    document.getElementById("btnRegCancel").disabled = false;
+    document.getElementById("btnRegCaptureCam").disabled = false;
+    document.getElementById("btnRegFinalize").disabled = true;
+    document.getElementById("btnRegVerify").disabled = true;
+    document.getElementById("regJson").textContent = JSON.stringify(res, null, 2);
+    setMsg("regMsg", "Session active for " + res.display_name + ". Follow the pose prompts.");
+    if (currentMode === "webcam") startRegAutoCapture();
+  } catch (e) { setMsg("regMsg", e.message, true); }
+}
+
+async function sendSynthPose(pose, bystander = false) {
+  if (!regId) { setMsg("regMsg", "Click 'Start Registration' first.", true); return; }
+  try {
+    const res = await api("/api/register/frame", { registration_id: regId, synthetic_pose: pose, inject_bystander: bystander });
+    updatePoseUI(res.covered_pose_bins, res.missing_pose_bins, res.accepted_count, res.target_count, null, res.pose_bin_counts, res.max_per_pose);
+    setMsg("regMsg", res.accepted ? ("Accepted pose: " + res.pose_bin + (bystander ? " (bystander outlier)" : "")) : ("Rejected: " + res.reason), !res.accepted);
+  } catch (e) { setMsg("regMsg", e.message, true); }
+}
+
+async function autoFillSynthPoses() {
+  if (!regId) await startReg();
+  if (!regId) return;
+  for (const p of ["frontal", "left", "right", "up", "down", "frontal", "left", "right"]) {
+    if (!regId) break;
+    await sendSynthPose(p, false);
+  }
+}
+
+async function captureRegWebcamFrame() {
+  if (!regId || regBusy) return;
+  regBusy = true;
+  try {
+    const img = grabVideoDataUrl("regVideo");
+    const res = await api("/api/register/frame", {
+      registration_id: regId,
+      image_data_url: img,
+      expected_pose_bin: currentExpectedPose,
+    });
+    drawBox("regOverlay", "regVideo", res.face_box, res.accepted ? "#22c55e" : "#f59e0b");
+    updatePoseUI(res.covered_pose_bins, res.missing_pose_bins, res.accepted_count, res.target_count, res.live_pose, res.pose_bin_counts, res.max_per_pose);
+    setMsg("regMsg", res.accepted ? ("Captured pose: " + res.pose_bin) : ("Waiting: " + res.reason), !res.accepted);
+  } catch (e) {
+    setMsg("regMsg", e.message, true);
+  } finally {
+    regBusy = false;
+  }
+}
+
+async function finalizeReg() {
+  if (!regId) return;
+  stopRegAutoCapture();
+  try {
+    const res = await api("/api/register/finalize", { registration_id: regId });
+    document.getElementById("regJson").textContent = JSON.stringify(res, null, 2);
+    if (res.status === "ready_for_verification") {
+      setStepper(4);
+      document.getElementById("btnRegFinalize").disabled = true;
+      document.getElementById("btnRegVerify").disabled = false;
+      setPromptBar("Look straight at camera and click 'Step 4: Verify Probe & Activate'", true);
+      setMsg("regMsg", "Passed consistency & duplicate check! Kept " + res.samples_kept + " samples (" + res.outliers_dropped + " outliers dropped).");
+    } else {
+      setMsg("regMsg", "Finalized: " + res.status + " (" + res.reason + ")", true);
+      regId = null;
+      setStepper(1);
+      document.getElementById("btnRegCancel").disabled = true;
+      document.getElementById("btnRegFinalize").disabled = true;
+    }
+  } catch (e) { setMsg("regMsg", e.message, true); }
+}
+
+async function verifyAndActivate() {
+  if (!regId) return;
+  try {
+    let probes = null;
+    if (currentMode === "webcam") {
+      probes = [grabVideoDataUrl("regVideo"), grabVideoDataUrl("regVideo")];
+    }
+    const res = await api("/api/register/verify_and_activate", { registration_id: regId, probe_data_urls: probes });
+    document.getElementById("regJson").textContent = JSON.stringify(res, null, 2);
+    if (res.verified) {
+      setStepper(5);
+      setPromptBar("Registered! Switch to '2. Test Recognition' to test live matching.", true);
+      setMsg("regMsg", "Activated encrypted template for " + res.display_name + " (v" + res.receipt.template_version + ")!");
+      regId = null;
+      document.getElementById("btnRegCancel").disabled = true;
+      document.getElementById("btnRegCaptureCam").disabled = true;
+      document.getElementById("btnRegFinalize").disabled = true;
+      document.getElementById("btnRegVerify").disabled = true;
+      await refreshGallery();
+    } else {
+      setMsg("regMsg", "Probe verification failed (" + res.reason + "). Look straight at camera and try Step 4 again.", true);
+    }
+  } catch (e) { setMsg("regMsg", e.message, true); }
+}
+
+async function cancelReg() {
+  stopRegAutoCapture();
+  if (!regId) return;
+  await api("/api/register/cancel", { registration_id: regId });
+  regId = null;
+  setStepper(1);
+  updatePoseUI([], ["frontal", "left", "right", "up", "down"], 0, regTarget);
+  document.getElementById("btnRegCancel").disabled = true;
+  document.getElementById("btnRegCaptureCam").disabled = true;
+  document.getElementById("btnRegFinalize").disabled = true;
+  document.getElementById("btnRegVerify").disabled = true;
+  setPromptBar("Session cancelled. Enter details and click 'Start Registration'.", false);
+  setMsg("regMsg", "Session cancelled; in-memory biometrics discarded.");
+}
+
+async function withdrawUser(code) {
+  try {
+    const res = await api("/api/withdraw", { mode: currentMode, user_code: code });
+    setMsg("recMsg", "Withdrawn " + code + " (" + res.receipt.status + "). Encrypted template deleted.");
+    await refreshGallery();
+  } catch (e) { setMsg("recMsg", e.message, true); }
+}
+
+function onScenarioChange() {
+  const sc = document.getElementById("synthScenario").value;
+  document.getElementById("synthUserWrap").style.display = sc === "registered" ? "block" : "none";
+  if (isStandby && sc !== "no_face") wakeFromStandby();
+}
+
+function detectMotion() {
+  const v = document.getElementById("recVideo");
+  if (!v.videoWidth) return true;
+  const mc = document.getElementById("motionCanvas");
+  const ctx = mc.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(v, 0, 0, 64, 48);
+  const data = ctx.getImageData(0, 0, 64, 48).data;
+  const gray = new Uint8Array(64 * 48);
+  for (let i = 0, j = 0; i < data.length; i += 4, j++) {
+    gray[j] = (data[i] + data[i + 1] + data[i + 2]) / 3;
+  }
+  if (!prevMotionPixels) { prevMotionPixels = gray; return true; }
+  let diff = 0;
+  for (let i = 0; i < gray.length; i++) diff += Math.abs(gray[i] - prevMotionPixels[i]);
+  prevMotionPixels = gray;
+  return (diff / gray.length) > 7.5;
+}
+
+function setPowerPill(state, text) {
+  const el = document.getElementById("powerPill");
+  el.textContent = text;
+  el.className = "pill " + state;
+}
+
+function wakeFromStandby() {
+  isStandby = false;
+  consecutiveNoFace = 0;
+  setPowerPill("green", "ACTIVE SCANNING (350ms)");
+}
+
+function renderRecognition(res) {
+  const card = document.getElementById("statusCard");
+  card.className = "status-banner status-" + res.recognition_status;
+  const title = res.recognition_status === "matched"
+    ? (res.display_name + " (" + res.user_code + ")")
+    : res.recognition_status.toUpperCase().replace("_", " ");
+  document.getElementById("outName").textContent = title;
+  document.getElementById("outMeta").textContent =
+    "Status: " + res.recognition_status + " | Faces: " + res.face_count +
+    " | Latency: " + res.latency_ms + " ms" + (res.reason ? " | Reason: " + res.reason : "");
+
+  const score = res.similarity_score;
+  const pct = score === null ? 0 : Math.max(0, Math.min(100, ((score + 1) / 2) * 100));
+  const fill = document.getElementById("simFill");
+  fill.style.width = pct + "%";
+  fill.style.background = res.recognition_status === "matched" ? "var(--green)" : (res.recognition_status === "unknown" ? "var(--red)" : "var(--amber)");
+  document.getElementById("simText").textContent =
+    "Cosine Similarity: " + (score === null ? "n/a" : score.toFixed(4)) +
+    " | Margin: " + (res.margin === null ? "n/a" : res.margin.toFixed(4));
+  document.getElementById("wireJson").textContent = JSON.stringify(res.face_event, null, 2);
+  document.getElementById("savedPill").textContent = "Saved heavy embeddings: " + res.saved_heavy_embeddings;
+  if (currentMode === "webcam") drawBox("recOverlay", "recVideo", res.face_box, res.recognition_status === "matched" ? "#22c55e" : "#f59e0b");
+}
+
+async function runSingleRecognize() {
+  try {
+    const lane = document.getElementById("recLane").value;
+    let payload;
+    if (currentMode === "webcam") {
+      payload = { mode: "webcam", lane_id: lane, image_data_url: grabVideoDataUrl("recVideo") };
+    } else {
+      payload = {
+        mode: "synthetic",
+        lane_id: lane,
+        synthetic_scenario: document.getElementById("synthScenario").value,
+        synthetic_user_code: document.getElementById("synthUserSelect").value || null,
+      };
+    }
+    const res = await api("/api/recognize", payload);
+    renderRecognition(res);
+    setMsg("recMsg", "");
+    return res;
+  } catch (e) {
+    setMsg("recMsg", e.message, true);
+    return null;
+  }
+}
+
+async function continuousTick() {
+  const autoPause = document.getElementById("chkAutoPause").checked;
+  if (isStandby && autoPause) {
+    if (currentMode === "webcam") {
+      if (!detectMotion()) {
+        setPowerPill("amber", "STANDBY — Paused (no face / static scene)");
+        contTimer = setTimeout(continuousTick, 800);
+        return;
+      }
+      wakeFromStandby();
+    } else {
+      if (document.getElementById("synthScenario").value === "no_face") {
+        setPowerPill("amber", "STANDBY — Paused (no face detected)");
+        contTimer = setTimeout(continuousTick, 1200);
+        return;
+      }
+      wakeFromStandby();
+    }
+  }
+
+  setPowerPill("green", "ACTIVE SCANNING (350ms)");
+  const res = await runSingleRecognize();
+  if (res && res.recognition_status === "no_face" && autoPause) {
+    consecutiveNoFace++;
+    if (consecutiveNoFace >= 3) {
+      isStandby = true;
+      prevMotionPixels = null;
+      setPowerPill("amber", "STANDBY — Paused (no face detected)");
+    }
+  } else if (res) {
+    consecutiveNoFace = 0;
+  }
+  contTimer = setTimeout(continuousTick, isStandby ? 900 : 350);
+}
+
+function toggleContinuous() {
+  if (contTimer) {
+    stopContinuous();
+  } else {
+    wakeFromStandby();
+    document.getElementById("btnToggleCont").textContent = "Stop Continuous Scanning";
+    document.getElementById("btnToggleCont").className = "btn red";
+    continuousTick();
+  }
+}
+
+function stopContinuous() {
+  if (contTimer) { clearTimeout(contTimer); contTimer = null; }
+  isStandby = false;
+  consecutiveNoFace = 0;
+  document.getElementById("btnToggleCont").textContent = "Start Continuous Scanning";
+  document.getElementById("btnToggleCont").className = "btn green";
+  setPowerPill("blue", "IDLE — Not scanning");
+}
+
+(async function init() {
+  await refreshStatus();
+  await refreshGallery();
+})();
+</script>
+</body>
+</html>

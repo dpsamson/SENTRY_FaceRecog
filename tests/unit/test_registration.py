@@ -1,6 +1,7 @@
 """Unit and scenario tests for Phase 5A new-user face registration."""
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import importlib.util
 import json
@@ -278,7 +279,7 @@ def test_minimum_count_and_pose_coverage_failures(preproc_cfg, reg_cfg, base_emb
     res1 = svc.finalize(s1)
     assert res1.status == "rejected" and res1.reason == "insufficient_samples"
 
-    # 5 frames all frontal -> missing left/right/up/down pose bins
+    # 5 frames all frontal (with per-pose cap disabled) -> missing left/right/up/down pose bins
     det2 = FakeDetector([_det_for_pose("frontal")])
     emb2 = ScriptedEmbedder(
         [base_embedder.synthetic_embedding("U008", sample=i, noise=0.25) for i in range(10, 16)],
@@ -286,7 +287,7 @@ def test_minimum_count_and_pose_coverage_failures(preproc_cfg, reg_cfg, base_emb
     )
     svc2 = RegistrationService(
         detector=det2, embedder=emb2, preprocessing=preproc_cfg, template_store=template_store,
-        config=reg_cfg, clock=lambda: START,
+        config=replace(reg_cfg, max_samples_per_pose_bin=None), clock=lambda: START,
     )
     s2 = svc2.start_session("U008", SYNTHETIC_CONSENT_REF, "op-1")
     for i in range(5):
@@ -520,3 +521,32 @@ def test_register_face_cli_refusals(argv, capsys):
     cli = _load_register_cli()
     assert cli.main(argv) == 2
     assert "Refused:" in capsys.readouterr().err
+
+
+def test_per_pose_cap_and_retake_pose(preproc_cfg, reg_cfg, base_embedder, template_store):
+    det = FakeDetector([_det_for_pose("frontal")])
+    emb = ScriptedEmbedder(
+        [base_embedder.synthetic_embedding("U008", sample=i, noise=0.3) for i in range(1, 10)],
+        base_embedder.spec,
+    )
+    svc = RegistrationService(
+        detector=det, embedder=emb, preprocessing=preproc_cfg, template_store=template_store,
+        config=replace(reg_cfg, max_samples_per_pose_bin=2), clock=lambda: START,
+    )
+    session = svc.start_session("U008", SYNTHETIC_CONSENT_REF, "op-1")
+    assert svc.submit_frame(session, _good_frame(1), START + timedelta(seconds=1)).accepted
+    assert svc.submit_frame(session, _good_frame(2), START + timedelta(seconds=2)).accepted
+    # 3rd frontal frame is rejected by per-pose cap so other poses still have room
+    r3 = svc.submit_frame(session, _good_frame(3), START + timedelta(seconds=3))
+    assert not r3.accepted and r3.reason == "pose_bin_full:frontal"
+    assert session.pose_bin_counts == {"frontal": 2}
+
+    # Retaking 'frontal' clears its samples and allows fresh frontal capture
+    assert svc.retake_pose(session, "frontal") == 2
+    assert session.accepted_count == 0
+    # Frame that does not match expected_pose_bin is automatically discarded
+    r_wrong = svc.submit_frame(session, _good_frame(4), START + timedelta(seconds=4), expected_pose_bin="up")
+    assert not r_wrong.accepted and r_wrong.reason == "wrong_pose:expected_up_got_frontal"
+    assert session.accepted_count == 0
+    assert svc.submit_frame(session, _good_frame(5), START + timedelta(seconds=5), expected_pose_bin="frontal").accepted
+    assert session.pose_bin_counts == {"frontal": 1}
