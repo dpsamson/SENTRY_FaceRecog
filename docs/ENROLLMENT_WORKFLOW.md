@@ -105,16 +105,68 @@ Run from the module root (`e:\SENTRY Face Recog`):
 ```powershell
 # Inspect CLI options
 .\.venv\Scripts\python.exe scripts/enroll_faces.py --help
+.\.venv\Scripts\python.exe scripts/register_face.py --help
 
-# Built-in synthetic U001-U007 enrollment demo (mock port)
+# Phase 5: built-in synthetic U001-U007 enrollment demo (mock port)
 .\.venv\Scripts\python.exe scripts/enroll_faces.py --mode synthetic --backend-mode mock
 
-# Demonstrate withdrawal of a synthetic user
+# Phase 5: demonstrate withdrawal of a synthetic user
 .\.venv\Scripts\python.exe scripts/enroll_faces.py --mode synthetic --backend-mode mock --withdraw U005
 
-# Enroll from a synthetic face-private-1 manifest
+# Phase 5: enroll from a synthetic face-private-1 manifest
 .\.venv\Scripts\python.exe scripts/enroll_faces.py --mode synthetic --manifest tests/fixtures/dataset_manifest.synthetic.json --backend-mode mock
 
-# Run Phase 5 unit tests
-.\.venv\Scripts\python.exe -m pytest tests/unit/test_enrollment.py tests/unit/test_templates.py
+# Phase 5A: register a new synthetic user (U008) end-to-end
+.\.venv\Scripts\python.exe scripts/register_face.py --mode synthetic --user-code U008 --consent-ref synthetic-fixture --backend-mode mock
+
+# Run Phase 5 & 5A unit tests
+.\.venv\Scripts\python.exe -m pytest tests/unit/test_enrollment.py tests/unit/test_templates.py tests/unit/test_template_store.py tests/unit/test_registration.py
 ```
+
+---
+
+## Phase 5A — New-User Face Registration
+
+Phase 5A adds supervised new-user registration on top of Phases 3–5 so a new
+user (for example `U008`) can register their face embedding for later entry
+recognition without creating user accounts, granting access, or emitting FACE
+observation events.
+
+### Components
+
+| File | Responsibility |
+|---|---|
+| `src/face_recognition/template_store.py` | `LocalProtectedTemplateStore` (AES-256-GCM encrypted `templates/<user_code>/v<N>.enc` + non-biometric `index.json`), implementing `EnrollmentPort` and `TemplatePort` |
+| `src/face_recognition/registration.py` | `RegistrationService`, `RegistrationConfig`, `ConsentRegistry` (`InMemoryConsentRegistry`, `FileConsentRegistry`), pose-bin classifier, consistency/duplicate checks, probe verification, and withdrawal |
+| `configs/registration.yaml` | Configurable sample counts, pose bins, spacing, timeout, and explicitly marked uncalibrated placeholder thresholds |
+| `scripts/register_face.py` | Thin CLI supporting `--mode synthetic` and `--mode webcam` (guided OpenCV window) |
+| `tests/unit/test_template_store.py` | AES-256-GCM round trip, wrong-key failure, `staged_demo` vs `active` mode separation, spec mismatch, superseding, and revocation across restart |
+| `tests/unit/test_registration.py` | Pose bins, spacing/duplicate-frame rejection, outlier dropping, duplicate-identity flagging, probe verification, cancel/timeout, privacy, and scenarios (T26, T32, U007/V007+V008) |
+
+### Storage and Encryption Rules
+
+* Templates are stored outside any Git repository under `PRIVATE_TEMPLATE_ROOT`:
+  * `templates/<user_code>/v<N>.enc` — AES-256-GCM encrypted payload bound via AAD to `(user_code, template_version, model_version, preprocessing_version, dimension)`.
+  * `index.json` — non-biometric metadata only (never vectors, images, or keys).
+* The 256-bit key is referenced via `TEMPLATE_STORE_KEY_REF` (`env:<VAR>` or `file:<PATH>`) and never committed.
+* `staged_demo` templates load only when `demo_mode=True` is explicitly selected; real mode (`demo_mode=False`) accepts only `active` templates with non-null official `user_id` and `face_template_id`.
+* Raw frames and aligned crops live in memory only and are discarded immediately after embedding.
+
+### Known Limitation (R10)
+
+* **Liveness and anti-spoofing are not implemented.** Registration relies on a
+  supervised session with prompted poses (`frontal`, `left`, `right`, `up`,
+  `down`), which is a weak mitigation only and must be documented in evaluation
+  and handoff reports.
+
+### Backend API-Change Request Checklist (Pending Owner Approval)
+
+Before connecting a desktop registration UI or real backend template store, open
+an API-change request with the backend owner covering:
+
+1. Official `user_id` and `face_template_id` assignment/mapping (never invented by the face service).
+2. Template metadata staging, versioned storage, and distribution contract (no raw images or embeddings sent to Flutter apps).
+3. Withdrawal and revocation acknowledgment + WebSocket invalidation notice format (`WS-01`).
+4. `administrator`-only role scope for registration actions and device-key authentication.
+5. Opaque `consent_ref` validation field and retention/deletion policy alignment.
+6. Payload size limits and encryption-at-rest / TLS transport rules.

@@ -5,4 +5,5 @@ include:
   - cameras.yaml
   - preprocessing.yaml
   - recognition_policy.yaml
+  - registration.yaml
 device_id: face-entry-01

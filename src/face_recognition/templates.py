@@ -36,8 +36,8 @@ class TemplateError(ValueError):
 class TemplateRecord:
     """One validated template. The vector is hidden from repr/logs."""
 
-    template_id: str
-    user_id: str
+    template_id: str | None
+    user_id: str | None
     user_code: str
     version: int
     spec: EmbeddingSpec
@@ -47,6 +47,7 @@ class TemplateRecord:
     source_kind: str
     operation_id: str
     created_at: datetime
+    exemplars: tuple[np.ndarray, ...] = field(default=(), repr=False)
 
     def __post_init__(self) -> None:
         if self.version < 1:
@@ -56,6 +57,13 @@ class TemplateRecord:
         vec.setflags(write=False)
         object.__setattr__(self, "vector", vec)
         object.__setattr__(self, "source_image_ids", tuple(self.source_image_ids))
+        checked_ex: list[np.ndarray] = []
+        for ex in self.exemplars:
+            ev = np.array(ex, dtype=np.float32, copy=True)
+            validate_vector(ev, self.spec)
+            ev.setflags(write=False)
+            checked_ex.append(ev)
+        object.__setattr__(self, "exemplars", tuple(checked_ex))
 
 
 class TemplatePort(Protocol):

@@ -13,6 +13,7 @@ dependencies = [
   "pyyaml",
   "jsonschema",
   "referencing",
+  "cryptography",
 ]
 
 [project.optional-dependencies]
