@@ -22,6 +22,7 @@ from typing import Sequence
 import numpy as np
 import yaml
 
+from face_recognition.charts import compute_roc_auc, compute_threshold_curve, write_evaluation_charts
 from face_recognition.detection import FaceDetection
 from face_recognition.embeddings import FakeEmbedder
 from face_recognition.enrollment import EnrollmentSample, EnrollmentService, MockEnrollmentPort
@@ -79,6 +80,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--unknown-subjects", type=int, default=5)
     p.add_argument("--noise", type=float, default=0.30, help="Synthetic within-identity variation")
     p.add_argument("--profile-runs", type=int, default=20, help="End-to-end synthetic latency profiling runs")
+    p.add_argument(
+        "--plot-dir",
+        type=Path,
+        default=None,
+        help="Optional directory to write sanitized SVG charts (e.g. outputs/charts)",
+    )
     return p
 
 
@@ -189,6 +196,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     trials = build_pairwise_trials(probes, store.active_templates())
     pairwise = evaluate_pairwise(trials, policy.accept_threshold)
+    roc_auc = compute_roc_auc(compute_threshold_curve(trials))
     identification = evaluate_identification(
         matcher,
         probes,
@@ -205,14 +213,27 @@ def main(argv: Sequence[str] | None = None) -> int:
         runtime="cpu",
     )
 
+    charts_written: list[str] = []
+    if args.plot_dir is not None:
+        charts_written = write_evaluation_charts(
+            args.plot_dir,
+            trials=trials,
+            operating_point=pairwise,
+            identification=identification,
+            latency_profile=latency,
+            accept_threshold=policy.accept_threshold,
+            reject_threshold=policy.reject_threshold,
+        )
+
     print(
         json.dumps(
             {
                 "mode": args.mode,
                 "split": args.split,
-                "pairwise_verification": pairwise.to_dict(),
+                "pairwise_verification": {**pairwise.to_dict(), "roc_auc": roc_auc},
                 "open_set_identification": identification.to_dict(),
                 "latency_profile": latency,
+                "charts_written": charts_written,
                 "limitations": [
                     "Synthetic vectors validate code paths and protocol only, not real-world biometric accuracy.",
                     "Seven baseline participants cannot support broad population accuracy guarantees.",
