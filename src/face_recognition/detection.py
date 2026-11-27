@@ -183,11 +183,192 @@ class YuNetDetector:
         ]
 
 
-def create_detector(config: Mapping[str, Any], weights_path: str | Path | None = None) -> YuNetDetector:
-    """Build the real detector from the merged config's `detection:` section.
+# --------------------------------------------------------------------------
+# YOLOv11-Face ONNX adapter (runs on onnxruntime CPU; no PyTorch at runtime)
+# --------------------------------------------------------------------------
+def _letterbox(image_bgr: np.ndarray, size: int = 640) -> tuple[np.ndarray, float, float, float]:
+    """Resize BGR image preserving aspect ratio into (size, size) with gray padding."""
+    h, w = image_bgr.shape[:2]
+    scale = min(size / float(w), size / float(h))
+    new_w, new_h = int(round(w * scale)), int(round(h * scale))
+    resized = cv2.resize(image_bgr, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
+    pad_x = (size - new_w) / 2.0
+    pad_y = (size - new_h) / 2.0
+    top, bottom = int(round(pad_y - 0.1)), int(round(pad_y + 0.1))
+    left, right = int(round(pad_x - 0.1)), int(round(pad_x + 0.1))
+    canvas = cv2.copyMakeBorder(
+        resized, top, bottom, left, right, cv2.BORDER_CONSTANT, value=(114, 114, 114)
+    )
+    if canvas.shape[0] != size or canvas.shape[1] != size:
+        canvas = cv2.resize(canvas, (size, size), interpolation=cv2.INTER_LINEAR)
+    return canvas, scale, float(left), float(top)
+
+
+def _box_fallback_landmarks(x: float, y: float, w: float, h: float) -> np.ndarray:
+    """Estimate canonical 5-point landmarks inside a box-only YOLO face detection."""
+    return np.array(
+        [
+            [x + 0.30 * w, y + 0.36 * h],  # image-left eye
+            [x + 0.70 * w, y + 0.36 * h],  # image-right eye
+            [x + 0.50 * w, y + 0.56 * h],  # nose tip
+            [x + 0.34 * w, y + 0.76 * h],  # image-left mouth corner
+            [x + 0.66 * w, y + 0.76 * h],  # image-right mouth corner
+        ],
+        dtype=np.float32,
+    )
+
+
+class YoloV11FaceDetector:
+    """YOLOv11-Face ONNX detector (CPU via onnxruntime).
+
+    Supports both:
+    - 5-keypoint YOLOv11-face ONNX exports (`[1, 20, N]` or `[1, 15, N]`)
+    - Box-only YOLOv11-face ONNX exports (`[1, 5, N]`), with an optional
+      `landmark_refiner` on each detected crop or geometric box-landmark fallback.
+    """
+
+    def __init__(
+        self,
+        model_path: str | Path | None = None,
+        *,
+        input_size: int = 640,
+        score_threshold: float = 0.5,
+        nms_threshold: float = 0.45,
+        top_k: int = 20,
+        session: Any = None,
+        landmark_refiner: FaceDetector | None = None,
+    ):
+        if input_size < 64:
+            raise DetectorLoadError("input_size must be >= 64")
+        self._input_size = int(input_size)
+        self._score_threshold = float(score_threshold)
+        self._nms_threshold = float(nms_threshold)
+        self._top_k = int(top_k)
+        self._landmark_refiner = landmark_refiner
+
+        if session is not None:
+            self._session = session
+        else:
+            if not model_path:
+                raise DetectorLoadError("Detector weights path is not set")
+            path = Path(model_path)
+            if not path.is_file():
+                raise DetectorLoadError(f"Detector weights not found: {path.name}")
+            try:
+                import onnxruntime as ort
+            except ImportError as exc:
+                raise DetectorLoadError("onnxruntime is required to load YOLOv11 ONNX weights") from exc
+            try:
+                self._session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+            except Exception as exc:
+                raise DetectorLoadError("onnxruntime could not load YOLOv11 detector weights") from exc
+        self._input_name = self._session.get_inputs()[0].name
+
+    def _refine_landmarks(self, image_bgr: np.ndarray, box: tuple[float, float, float, float]) -> np.ndarray:
+        x, y, w, h = box
+        if self._landmark_refiner is not None:
+            img_h, img_w = image_bgr.shape[:2]
+            pad = 0.25
+            x0 = max(0, int(math.floor(x - pad * w)))
+            y0 = max(0, int(math.floor(y - pad * h)))
+            x1 = min(img_w, int(math.ceil(x + (1.0 + pad) * w)))
+            y1 = min(img_h, int(math.ceil(y + (1.0 + pad) * h)))
+            if x1 - x0 >= 16 and y1 - y0 >= 16:
+                crop = image_bgr[y0:y1, x0:x1]
+                refined = self._landmark_refiner.detect(crop)
+                if refined:
+                    best = max(refined, key=lambda f: f.score)
+                    lm = best.landmarks.astype(np.float32).copy()
+                    lm[:, 0] += float(x0)
+                    lm[:, 1] += float(y0)
+                    return lm
+        return _box_fallback_landmarks(x, y, w, h)
+
+    def detect(self, image_bgr: np.ndarray) -> Sequence[FaceDetection]:
+        img_h, img_w = image_bgr.shape[:2]
+        canvas, scale, pad_x, pad_y = _letterbox(image_bgr, self._input_size)
+        rgb = cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+        tensor = np.transpose(rgb, (2, 0, 1))[None, ...]
+
+        try:
+            outputs = self._session.run(None, {self._input_name: tensor})
+        except Exception as exc:
+            raise DetectionError("YOLOv11 detector inference failed") from exc
+        if not outputs:
+            return []
+
+        raw = np.asarray(outputs[0], dtype=np.float32)
+        if raw.ndim == 3 and raw.shape[0] == 1:
+            raw = raw[0]
+        if raw.ndim != 2:
+            raise DetectionError(f"Unexpected YOLOv11 output shape: {raw.shape}")
+        # Ultralytics ONNX outputs (C, N); transpose to (N, C)
+        if raw.shape[0] in (5, 15, 20) and (raw.shape[1] not in (5, 15, 20) or raw.shape[1] >= raw.shape[0]):
+            preds = raw.T
+        else:
+            preds = raw
+        channels = preds.shape[1]
+        if channels not in (5, 15, 20):
+            raise DetectionError(f"Unsupported YOLOv11 face output channels: {channels} (expected 5, 15, or 20)")
+
+        scores = preds[:, 4]
+        keep_mask = np.isfinite(scores) & (scores >= self._score_threshold)
+        preds = preds[keep_mask]
+        if preds.size == 0:
+            return []
+
+        boxes_xywh: list[list[float]] = []
+        conf_list: list[float] = []
+        raw_rows: list[np.ndarray] = []
+        for row in preds:
+            cx, cy, bw, bh = float(row[0]), float(row[1]), float(row[2]), float(row[3])
+            if not all(math.isfinite(v) for v in (cx, cy, bw, bh)) or bw <= 0 or bh <= 0:
+                continue
+            x = (cx - bw / 2.0 - pad_x) / scale
+            y = (cy - bh / 2.0 - pad_y) / scale
+            w = bw / scale
+            h = bh / scale
+            x = max(0.0, min(float(img_w - 1), x))
+            y = max(0.0, min(float(img_h - 1), y))
+            w = max(1.0, min(float(img_w) - x, w))
+            h = max(1.0, min(float(img_h) - y, h))
+            boxes_xywh.append([x, y, w, h])
+            conf_list.append(float(row[4]))
+            raw_rows.append(row)
+
+        if not boxes_xywh:
+            return []
+
+        indices = cv2.dnn.NMSBoxes(boxes_xywh, conf_list, self._score_threshold, self._nms_threshold)
+        if len(indices) == 0:
+            return []
+        flat_idx = [int(i) for i in np.asarray(indices).reshape(-1)][: self._top_k]
+
+        detections: list[FaceDetection] = []
+        for idx in flat_idx:
+            box = tuple(boxes_xywh[idx])
+            row = raw_rows[idx]
+            if channels == 20:
+                kps = row[5:20].reshape(5, 3)[:, :2].copy()
+                kps[:, 0] = (kps[:, 0] - pad_x) / scale
+                kps[:, 1] = (kps[:, 1] - pad_y) / scale
+                landmarks = kps.astype(np.float32)
+            elif channels == 15:
+                kps = row[5:15].reshape(5, 2).copy()
+                kps[:, 0] = (kps[:, 0] - pad_x) / scale
+                kps[:, 1] = (kps[:, 1] - pad_y) / scale
+                landmarks = kps.astype(np.float32)
+            else:
+                landmarks = self._refine_landmarks(image_bgr, box)
+            detections.append(FaceDetection(box=box, landmarks=landmarks, score=conf_list[idx]))
+        return detections
+
+
+def create_detector(config: Mapping[str, Any], weights_path: str | Path | None = None) -> FaceDetector:
+    """Build the configured detector (`yolov11` or `yunet`) from the `detection:` section.
 
     The weights path comes from the env var named in the config (outside Git).
-    A checksum is required, mirroring how the embedding model is loaded.
+    A SHA-256 checksum is required, mirroring how the embedding model is loaded.
     """
     d = config.get("detection")
     if not isinstance(d, Mapping):
@@ -206,12 +387,30 @@ def create_detector(config: Mapping[str, Any], weights_path: str | Path | None =
         raise DetectorLoadError(f"Detector weights not found: {p.name}")
     if _sha256_file(p).lower() != str(expected).lower():
         raise DetectorLoadError("Detector checksum mismatch; refusing to load")
-    return YuNetDetector(
-        p,
-        score_threshold=float(d["score_threshold"]),
-        nms_threshold=float(d["nms_threshold"]),
-        top_k=int(d["top_k"]),
-    )
+
+    kind = str(d.get("detector", "yunet")).strip().lower()
+    if kind == "yunet":
+        return YuNetDetector(
+            p,
+            score_threshold=float(d["score_threshold"]),
+            nms_threshold=float(d["nms_threshold"]),
+            top_k=int(d["top_k"]),
+        )
+    if kind == "yolov11":
+        refiner: FaceDetector | None = None
+        lm_env = str(d.get("landmark_refiner_env_var", "LANDMARK_MODEL_PATH"))
+        lm_path = os.environ.get(lm_env, "").strip()
+        if lm_path and Path(lm_path).is_file():
+            refiner = YuNetDetector(lm_path, score_threshold=0.5, nms_threshold=0.3, top_k=5)
+        return YoloV11FaceDetector(
+            p,
+            input_size=int(d.get("input_size", 640)),
+            score_threshold=float(d.get("score_threshold", 0.5)),
+            nms_threshold=float(d.get("nms_threshold", 0.45)),
+            top_k=int(d.get("top_k", 20)),
+            landmark_refiner=refiner,
+        )
+    raise DetectorLoadError(f"Unsupported detector kind: {kind!r}")
 
 
 # --------------------------------------------------------------------------

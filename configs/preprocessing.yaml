@@ -14,16 +14,18 @@ preprocessing:
     - [41.5493, 92.3655]
     - [70.7299, 92.2041]
 
-# ---- Phase 3 (Benedict): detection, quality gates, image limits ----
+# ---- Phase 3: detection, quality gates, image limits ----
 # STARTING VALUES. Tune only on CALIBRATION sessions, never on evaluation data.
 detection:
-  detector: yunet
-  weights_env_var: DETECTOR_MODEL_PATH # path to the .onnx, kept OUTSIDE Git
-  weights_file: face_detection_yunet_2023mar.onnx
-  weights_sha256: "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4" # fill with scripts/model_checksum.py after license review
-  score_threshold: 0.7
-  nms_threshold: 0.3
+  detector: yolov11
+  weights_env_var: DETECTOR_MODEL_PATH # path to yolov11n-face.onnx / fine-tuned best.onnx, kept OUTSIDE Git
+  weights_file: yolov11n-face-finetuned.onnx
+  weights_sha256: "4946185fa5870cb621f286306b6c637509ee58a8a6ecd5b7c2e8246317fe697b"
+  input_size: 640
+  score_threshold: 0.5
+  nms_threshold: 0.45
   top_k: 20
+  landmark_refiner_env_var: LANDMARK_MODEL_PATH # optional YuNet .onnx for 5-pt landmarks on box-only YOLO models
 
 quality:
   min_face_px: 60 # smaller side of the face box
