@@ -262,7 +262,7 @@ function drawBox(canvasEl, videoEl, box, color = "#22c55e") {
 
 function App() {
   const [tab, setTab] = useState("register");
-  const [mode, setMode] = useState("synthetic");
+  const [mode, setMode] = useState("webcam");
   const [status, setStatus] = useState({
     webcam_ready: false,
     webcam_status: "Checking...",
@@ -283,9 +283,9 @@ function App() {
   const motionCanvasRef = useRef(null);
 
   // Registration state
-  const [userCode, setUserCode] = useState("U008");
+  const [userCode, setUserCode] = useState("U001");
   const [displayName, setDisplayName] = useState("Engr. Demo User");
-  const [consentRef, setConsentRef] = useState("synthetic-fixture");
+  const [consentRef, setConsentRef] = useState("consent-u001-2026");
   const [operatorRef, setOperatorRef] = useState("guard-admin-01");
   const [regStep, setRegStep] = useState(1); // 1=Setup, 2=Capture, 3=Finalize, 4=Verify, 5=Done
   const [regId, setRegId] = useState(null);
@@ -344,7 +344,7 @@ function App() {
 
   useEffect(() => {
     refreshStatus();
-    refreshGallery("synthetic");
+    refreshGallery("webcam");
   }, [refreshStatus, refreshGallery]);
 
   const stopWebcam = useCallback(() => {
