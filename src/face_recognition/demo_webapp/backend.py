@@ -495,6 +495,7 @@ class DemoRuntime:
                 det = detect_faces(frame, self._live_detector, max_pixels=self._preproc.limits.max_pixels)
                 face_box = [round(v, 1) for v in det.faces[0].box] if det.faces else None
                 live_pose = None
+                lighting = None
                 if det.status == DetectionStatus.OK:
                     q_tmp = assess_quality(frame, det.faces[0], self._preproc.quality)
                     if "yaw_ratio" in q_tmp.metrics and "pitch_ratio" in q_tmp.metrics:
@@ -502,6 +503,37 @@ class DemoRuntime:
                             "yaw": round(float(q_tmp.metrics["yaw_ratio"]), 3),
                             "pitch": round(float(q_tmp.metrics["pitch_ratio"]), 3),
                         }
+                    if "mean_intensity" in q_tmp.metrics:
+                        mean_i = round(float(q_tmp.metrics["mean_intensity"]), 1)
+                        clipped = round(float(q_tmp.metrics.get("clipped_fraction", 0.0)), 3)
+                        if mean_i < self._preproc.quality.exposure_mean_min:
+                            lighting = {
+                                "status": "too_dark",
+                                "mean_intensity": mean_i,
+                                "clipped_fraction": clipped,
+                                "message": f"Too dark ({mean_i:.0f}/255) — move to a brighter, evenly lit area.",
+                            }
+                        elif mean_i < 85.0:
+                            lighting = {
+                                "status": "low_light",
+                                "mean_intensity": mean_i,
+                                "clipped_fraction": clipped,
+                                "message": f"Low light detected ({mean_i:.0f}/255) — brighter, even lighting is recommended for reliable recognition.",
+                            }
+                        elif mean_i > self._preproc.quality.exposure_mean_max or clipped > self._preproc.quality.max_clipped_fraction:
+                            lighting = {
+                                "status": "too_bright",
+                                "mean_intensity": mean_i,
+                                "clipped_fraction": clipped,
+                                "message": f"Glare / overexposed ({mean_i:.0f}/255) — reduce direct light on your face.",
+                            }
+                        else:
+                            lighting = {
+                                "status": "good",
+                                "mean_intensity": mean_i,
+                                "clipped_fraction": clipped,
+                                "message": f"Lighting: Good ({mean_i:.0f}/255)",
+                            }
 
             res = svc.submit_frame(
                 session,
@@ -521,6 +553,7 @@ class DemoRuntime:
                 "max_per_pose": self._reg_cfg.max_samples_per_pose_bin,
                 "face_box": face_box,
                 "live_pose": live_pose if mode == "webcam" else None,
+                "lighting": lighting if mode == "webcam" else None,
             }
 
     def finalize_registration(self, *, registration_id: str) -> dict[str, Any]:

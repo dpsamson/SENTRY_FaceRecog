@@ -209,6 +209,7 @@
         <div class="progress"><div id="regProgressBar"></div></div>
         <div id="regCountLabel" class="status-sub">No active session</div>
         <div id="livePoseReadout" class="status-sub" style="margin-top:4px;"></div>
+        <div id="lightingBanner" style="display:none;margin-top:6px;"></div>
 
         <div class="row" style="margin-top:14px;">
           <button id="btnRegFinalize" class="btn amber" onclick="finalizeReg()" disabled>Step 3: Finalize &amp; Check Duplicates</button>
@@ -587,7 +588,7 @@ function updatePoseUI(covered, missing, accepted, target, livePose = null, count
   document.getElementById("regCountLabel").textContent = "Accepted samples: " + accepted + " / " + target + " (2 per angle; mismatched angles auto-discarded)";
   if (livePose) {
     document.getElementById("livePoseReadout").textContent =
-      "Live pose — yaw: " + livePose.yaw.toFixed(3) + " (slight>=0.12, far>=0.24) | pitch: " + livePose.pitch.toFixed(3) + " (UP<=0.49, DOWN>=0.59)";
+      "Live pose — yaw: " + livePose.yaw.toFixed(3) + " (slight>=0.12, far>=0.24) | pitch: " + livePose.pitch.toFixed(3) + " (UP<=0.49, DOWN>=0.55)";
   }
 
   const allPosesDone = missing.length === 0;
@@ -603,6 +604,26 @@ function updatePoseUI(covered, missing, accepted, target, livePose = null, count
     setPromptBar("Hold pose: " + (POSE_HINTS[currentExpectedPose] || currentExpectedPose) + " (" + c + "/" + cap + ")", false);
   } else {
     setPromptBar("All poses covered! Click 'Step 3: Finalize & Check Duplicates'", true);
+  }
+}
+
+function updateLightingUI(lighting) {
+  const el = document.getElementById("lightingBanner");
+  if (!el) return;
+  if (!lighting) {
+    el.style.display = "none";
+    return;
+  }
+  el.style.display = "inline-block";
+  if (lighting.status === "good") {
+    el.className = "pill green";
+    el.textContent = lighting.message;
+  } else if (lighting.status === "low_light") {
+    el.className = "pill amber";
+    el.textContent = "Low Light: " + lighting.message;
+  } else {
+    el.className = "pill red";
+    el.textContent = lighting.message;
   }
 }
 
@@ -679,6 +700,7 @@ async function captureRegWebcamFrame() {
     });
     drawBox("regOverlay", "regVideo", res.face_box, res.accepted ? "#22c55e" : "#f59e0b");
     updatePoseUI(res.covered_pose_bins, res.missing_pose_bins, res.accepted_count, res.target_count, res.live_pose, res.pose_bin_counts, res.max_per_pose);
+    updateLightingUI(res.lighting);
     setMsg("regMsg", res.accepted ? ("Captured pose: " + res.pose_bin) : ("Waiting: " + res.reason), !res.accepted);
   } catch (e) {
     setMsg("regMsg", e.message, true);

@@ -23,7 +23,7 @@ registration:
     yaw_threshold: 0.12               # 0.12 <= |yaw_ratio| < 0.24 -> slight_left / slight_right
     yaw_far_threshold: 0.24           # |yaw_ratio| >= 0.24 -> far_left / far_right
     pitch_up_threshold: 0.49          # pitch_ratio <= 0.49 -> up (tuned for horizontal fixed camera)
-    pitch_down_threshold: 0.59        # pitch_ratio >= 0.59 -> down
+    pitch_down_threshold: 0.55        # pitch_ratio >= 0.55 -> down (relaxed from 0.59 for easier capture)
   thresholds_calibrated: false        # MUST remain false until calibrated on held-out sessions
   consistency_min_similarity: 0.60    # uncalibrated placeholder (within-session outlier drop)
   duplicate_max_similarity: 0.70      # uncalibrated placeholder (cross-user duplicate flag)
