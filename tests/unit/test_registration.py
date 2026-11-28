@@ -129,7 +129,13 @@ def preproc_cfg(merged_cfg):
 
 @pytest.fixture
 def reg_cfg(merged_cfg):
-    return RegistrationConfig.from_config(merged_cfg)
+    return replace(
+        RegistrationConfig.from_config(merged_cfg),
+        min_samples=7,
+        min_samples_per_pose_bin=1,
+        min_frame_spacing_seconds=0.5,
+        min_embedding_distance=0.02,
+    )
 
 
 @pytest.fixture

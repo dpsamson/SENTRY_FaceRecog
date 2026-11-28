@@ -146,6 +146,20 @@ class _SingleShotDetector:
         return self._faces
 
 
+class _ClosestFaceDetector:
+    """Wraps a FaceDetector to return only the closest (largest box area) face."""
+
+    def __init__(self, inner: FaceDetector):
+        self._inner = inner
+
+    def detect(self, image_bgr: np.ndarray):
+        faces = list(self._inner.detect(image_bgr))
+        if len(faces) <= 1:
+            return faces
+        largest = max(faces, key=lambda f: float(f.box[2]) * float(f.box[3]))
+        return [largest]
+
+
 class _SingleShotEmbedder:
     def __init__(self, base: FakeEmbedder, user_code: str, sample: int, noise: float = 0.22):
         self._base = base
@@ -301,6 +315,8 @@ class DemoRuntime:
                 "registration": {
                     "min_samples": self._reg_cfg.min_samples,
                     "target_samples": self._reg_cfg.target_samples,
+                    "max_samples": self._reg_cfg.max_samples,
+                    "min_per_pose": self._reg_cfg.min_samples_per_pose_bin,
                     "required_pose_bins": list(self._reg_cfg.required_pose_bins),
                     "probe_min_frames": self._reg_cfg.probe_min_frames,
                 },
@@ -422,7 +438,7 @@ class DemoRuntime:
                 )
             else:
                 svc = RegistrationService(
-                    detector=self._live_detector,
+                    detector=_ClosestFaceDetector(self._live_detector),
                     embedder=self._live_embedder,
                     preprocessing=self._preproc,
                     template_store=store,
@@ -450,6 +466,8 @@ class DemoRuntime:
                 "state": session.state,
                 "target_samples": self._reg_cfg.target_samples,
                 "min_samples": self._reg_cfg.min_samples,
+                "max_samples": self._reg_cfg.max_samples,
+                "min_per_pose": self._reg_cfg.min_samples_per_pose_bin,
                 "max_per_pose": self._reg_cfg.max_samples_per_pose_bin,
                 "required_pose_bins": list(self._reg_cfg.required_pose_bins),
                 "pose_bin_counts": session.pose_bin_counts,
@@ -493,11 +511,20 @@ class DemoRuntime:
                 ts = now
                 entry["clock_box"][0] = ts
                 det = detect_faces(frame, self._live_detector, max_pixels=self._preproc.limits.max_pixels)
-                face_box = [round(v, 1) for v in det.faces[0].box] if det.faces else None
+                other_face_boxes: list[list[float]] = []
+                closest_face_selected = False
+                face_box = None
                 live_pose = None
                 lighting = None
-                if det.status == DetectionStatus.OK:
-                    q_tmp = assess_quality(frame, det.faces[0], self._preproc.quality)
+                if det.faces:
+                    faces_sorted = sorted(
+                        det.faces, key=lambda f: float(f.box[2]) * float(f.box[3]), reverse=True
+                    )
+                    primary_face = faces_sorted[0]
+                    face_box = [round(v, 1) for v in primary_face.box]
+                    other_face_boxes = [[round(v, 1) for v in f.box] for f in faces_sorted[1:]]
+                    closest_face_selected = len(faces_sorted) > 1
+                    q_tmp = assess_quality(frame, primary_face, self._preproc.quality)
                     if "yaw_ratio" in q_tmp.metrics and "pitch_ratio" in q_tmp.metrics:
                         live_pose = {
                             "yaw": round(float(q_tmp.metrics["yaw_ratio"]), 3),
@@ -541,17 +568,25 @@ class DemoRuntime:
                 ts,
                 expected_pose_bin=expected_pose_bin if mode == "webcam" else None,
             )
+            counts = session.pose_bin_counts
+            min_per_pose = self._reg_cfg.min_samples_per_pose_bin
+            covered = [b for b in self._reg_cfg.required_pose_bins if counts.get(b, 0) >= min_per_pose]
+            missing = [b for b in self._reg_cfg.required_pose_bins if counts.get(b, 0) < min_per_pose]
             return {
                 "accepted": res.accepted,
                 "reason": res.reason,
                 "pose_bin": res.pose_bin,
                 "accepted_count": res.accepted_count,
                 "target_count": res.target_count,
-                "covered_pose_bins": list(res.covered_pose_bins),
-                "missing_pose_bins": [b for b in self._reg_cfg.required_pose_bins if b not in res.covered_pose_bins],
-                "pose_bin_counts": session.pose_bin_counts,
+                "max_samples": self._reg_cfg.max_samples,
+                "min_per_pose": min_per_pose,
+                "covered_pose_bins": covered,
+                "missing_pose_bins": missing,
+                "pose_bin_counts": counts,
                 "max_per_pose": self._reg_cfg.max_samples_per_pose_bin,
                 "face_box": face_box,
+                "other_face_boxes": other_face_boxes if mode == "webcam" else [],
+                "closest_face_selected": closest_face_selected if mode == "webcam" else False,
                 "live_pose": live_pose if mode == "webcam" else None,
                 "lighting": lighting if mode == "webcam" else None,
             }
@@ -695,6 +730,9 @@ class DemoRuntime:
             }
 
             face_box = None
+            other_face_boxes: list[list[float]] = []
+            closest_face_selected = False
+            wire_face_count: int | None = None
             early_exit = False
             model_version = self._synth_embedder.spec.model_version
 
@@ -741,26 +779,28 @@ class DemoRuntime:
                     res_status, face_count, sim, ru, margin, uid, tid, ucode, reason = (
                         "no_face", 0, None, None, None, None, None, None, "no_face"
                     )
-                elif det.status == DetectionStatus.MULTIPLE_FACES:
-                    early_exit = True
-                    self._saved_embeddings_count += 1
-                    res_status, face_count, sim, ru, margin, uid, tid, ucode, reason = (
-                        "multiple_faces", det.face_count, None, None, None, None, None, None, "multiple_faces"
-                    )
-                elif det.status != DetectionStatus.OK:
+                elif det.status not in (DetectionStatus.OK, DetectionStatus.MULTIPLE_FACES):
                     early_exit = True
                     res_status, face_count, sim, ru, margin, uid, tid, ucode, reason = (
                         "uncertain", 1, None, None, None, None, None, None, det.reason or "invalid_image"
                     )
                 else:
-                    face = det.faces[0]
+                    # Select the closest face by largest bounding-box area (width * height)
+                    faces_sorted = sorted(
+                        det.faces, key=lambda f: float(f.box[2]) * float(f.box[3]), reverse=True
+                    )
+                    face = faces_sorted[0]
                     face_box = [round(v, 1) for v in face.box]
+                    other_face_boxes = [[round(v, 1) for v in f.box] for f in faces_sorted[1:]]
+                    detected_count = len(faces_sorted)
+                    closest_face_selected = detected_count > 1
+                    wire_face_count = 1
                     q_rep = assess_quality(frame, face, self._preproc.quality)
                     if not q_rep.passed:
                         early_exit = True
                         self._saved_embeddings_count += 1
                         res_status, face_count, sim, ru, margin, uid, tid, ucode, reason = (
-                            "uncertain", 1, None, None, None, None, None, None, ",".join(q_rep.reasons)
+                            "uncertain", detected_count, None, None, None, None, None, None, ",".join(q_rep.reasons)
                         )
                     else:
                         try:
@@ -770,12 +810,12 @@ class DemoRuntime:
                             emb = self._live_embedder.embed(aligned.image)
                             m = self._live_matcher.match_embedding(emb)
                             res_status, face_count, sim, ru, margin, uid, tid, ucode, reason = (
-                                m.recognition_status, m.face_count, m.similarity_score,
+                                m.recognition_status, detected_count, m.similarity_score,
                                 m.runner_up_score, m.margin, m.user_id, m.face_template_id, m.user_code, m.reason
                             )
                         except (AlignmentError, EmbeddingError) as exc:
                             res_status, face_count, sim, ru, margin, uid, tid, ucode, reason = (
-                                "uncertain", 1, None, None, None, None, None, None, f"embed_error:{type(exc).__name__}"
+                                "uncertain", detected_count, None, None, None, None, None, None, f"embed_error:{type(exc).__name__}"
                             )
 
             duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
@@ -792,7 +832,7 @@ class DemoRuntime:
                 task=task,
                 producer_id=self._producer_id,
                 recognition_status=res_status,
-                face_count=face_count,
+                face_count=wire_face_count if wire_face_count is not None else face_count,
                 model_version=model_version,
                 threshold_config_version=self._policy.threshold_config_version,
                 occurred_at=now,
@@ -808,10 +848,12 @@ class DemoRuntime:
                 "display_name": display_name,
                 "user_code": ucode if res_status == "matched" else None,
                 "face_count": face_count,
+                "closest_face_selected": closest_face_selected,
                 "similarity_score": round(sim, 4) if sim is not None else None,
                 "runner_up_score": round(ru, 4) if ru is not None else None,
                 "margin": round(margin, 4) if margin is not None else None,
                 "face_box": face_box,
+                "other_face_boxes": other_face_boxes,
                 "latency_ms": duration_ms,
                 "early_exit_saved_embedding": early_exit,
                 "saved_heavy_embeddings": self._saved_embeddings_count,

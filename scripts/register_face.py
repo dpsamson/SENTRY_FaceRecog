@@ -291,7 +291,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.mode == "synthetic":
             base_embedder = FakeEmbedder(preprocessing_version=preproc.version)
             embedder: Embedder = _IdentityFakeEmbedder(args.user_code, base_embedder)
-            detector = _SequencedFakeDetector(list(_POSE_SEQUENCE) + ["frontal", "frontal", "frontal"])
+            synth_poses = [
+                p for p in reg_cfg.required_pose_bins for _ in range(reg_cfg.min_samples_per_pose_bin)
+            ]
+            while len(synth_poses) < reg_cfg.min_samples:
+                synth_poses.append("frontal")
+            detector = _SequencedFakeDetector(synth_poses + ["frontal", "frontal", "frontal"])
             spec = base_embedder.spec
         else:
             if consent_registry is None or not consent_registry.verify(args.user_code, args.consent_ref):
@@ -327,7 +332,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         session = service.start_session(args.user_code, args.consent_ref, args.operator_ref)
         if args.mode == "synthetic":
             accepted = 0
-            for idx, _pose in enumerate(_POSE_SEQUENCE):
+            for idx, _pose in enumerate(synth_poses):
                 clock_now[0] = start_time + timedelta(seconds=float(idx + 1))
                 res = service.submit_frame(session, _synthetic_face_frame(seed=idx + 1), clock_now[0])
                 if res.accepted:

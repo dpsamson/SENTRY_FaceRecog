@@ -140,7 +140,7 @@ def test_pose_roll(noise_image, make_face, policy):
     f = make_face()
     lm = np.array(f.landmarks, dtype=np.float64)
     c = lm.mean(axis=0)
-    a = np.deg2rad(40)
+    a = np.deg2rad(50)
     rot = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
     tilted = FaceDetection(f.box, (lm - c) @ rot.T + c, f.score)
     assert "pose_roll" in assess_quality(noise_image, tilted, policy).reasons

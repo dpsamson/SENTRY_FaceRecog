@@ -36,9 +36,9 @@ quality:
   exposure_mean_min: 45
   exposure_mean_max: 215
   max_clipped_fraction: 0.35 # share of face pixels <=5 or >=250
-  max_roll_deg: 25
+  max_roll_deg: 40 # allows tilted heads; 5-point Umeyama alignment straightens the crop automatically
   max_yaw_ratio: 0.48 # |nose_x - eye_mid_x| / eye_distance (allows far_left / far_right registration turns)
-  pitch_ratio_min: 0.22 # (nose_y - eye_mid_y) / (mouth_mid_y - eye_mid_y)
+  pitch_ratio_min: 0.15 # (nose_y - eye_mid_y) / (mouth_mid_y - eye_mid_y) — relaxed for upward tilt
   pitch_ratio_max: 0.70
 
 image_limits:

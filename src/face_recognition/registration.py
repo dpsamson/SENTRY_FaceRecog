@@ -119,6 +119,7 @@ class RegistrationConfig:
     min_samples: int = 5
     target_samples: int = 8
     max_samples: int = 10
+    min_samples_per_pose_bin: int = 1
     max_samples_per_pose_bin: int | None = None
     session_timeout_seconds: float = 120.0
     min_frame_spacing_seconds: float = 0.5
@@ -138,8 +139,10 @@ class RegistrationConfig:
             raise RegistrationError("min_samples must be >= 1")
         if self.target_samples < self.min_samples or self.max_samples < self.target_samples:
             raise RegistrationError("Require min_samples <= target_samples <= max_samples")
-        if self.max_samples_per_pose_bin is not None and self.max_samples_per_pose_bin < 1:
-            raise RegistrationError("max_samples_per_pose_bin must be >= 1 when set")
+        if self.min_samples_per_pose_bin < 1:
+            raise RegistrationError("min_samples_per_pose_bin must be >= 1")
+        if self.max_samples_per_pose_bin is not None and self.max_samples_per_pose_bin < self.min_samples_per_pose_bin:
+            raise RegistrationError("max_samples_per_pose_bin must be >= min_samples_per_pose_bin when set")
         if self.session_timeout_seconds <= 0:
             raise RegistrationError("session_timeout_seconds must be > 0")
         if self.min_frame_spacing_seconds < 0:
@@ -180,6 +183,7 @@ class RegistrationConfig:
             min_samples=int(section["min_samples"]),
             target_samples=int(section["target_samples"]),
             max_samples=int(section["max_samples"]),
+            min_samples_per_pose_bin=int(section.get("min_samples_per_pose_bin", 1)),
             max_samples_per_pose_bin=(
                 int(section["max_samples_per_pose_bin"])
                 if section.get("max_samples_per_pose_bin") is not None
@@ -585,7 +589,11 @@ class RegistrationService:
                 covered_pose_bins=covered,
             )
 
-        missing_bins = sorted(set(self._config.required_pose_bins) - set(session.covered_pose_bins))
+        pose_counts = session.pose_bin_counts
+        missing_bins = sorted(
+            b for b in self._config.required_pose_bins
+            if pose_counts.get(b, 0) < self._config.min_samples_per_pose_bin
+        )
         if missing_bins:
             covered = session.covered_pose_bins
             session.clear_biometrics()

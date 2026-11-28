@@ -248,12 +248,20 @@ function grabVideoDataUrl(videoEl) {
   return c.toDataURL("image/jpeg", 0.85);
 }
 
-function drawBox(canvasEl, videoEl, box, color = "#22c55e") {
+function drawBox(canvasEl, videoEl, box, color = "#22c55e", otherBoxes = []) {
   if (!canvasEl || !videoEl) return;
   canvasEl.width = videoEl.videoWidth || 640;
   canvasEl.height = videoEl.videoHeight || 480;
   const ctx = canvasEl.getContext("2d");
   ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+  if (otherBoxes && otherBoxes.length) {
+    ctx.save();
+    ctx.strokeStyle = "#94a3b8";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
+    for (const ob of otherBoxes) ctx.strokeRect(ob[0], ob[1], ob[2], ob[3]);
+    ctx.restore();
+  }
   if (!box) return;
   ctx.strokeStyle = color;
   ctx.lineWidth = 3;
@@ -293,9 +301,10 @@ function App() {
   const [regCovered, setRegCovered] = useState([]);
   const [regMissing, setRegMissing] = useState(POSE_ORDER);
   const [regAccepted, setRegAccepted] = useState(0);
-  const [regTarget, setRegTarget] = useState(14);
-  const [regMin, setRegMin] = useState(7);
-  const [maxPerPose, setMaxPerPose] = useState(2);
+  const [regTarget, setRegTarget] = useState(45);
+  const [regMax, setRegMax] = useState(70);
+  const [regMin, setRegMin] = useState(35);
+  const [minPerPose, setMinPerPose] = useState(5);
   const [autoCapture, setAutoCapture] = useState(true);
   const [livePose, setLivePose] = useState(null);
   const [lighting, setLighting] = useState(null);
@@ -317,16 +326,14 @@ function App() {
   const prevMotionRef = useRef(null);
   const contTimerRef = useRef(null);
 
-  const expectedPose = regMissing[0] || POSE_ORDER.find(p => (regCounts[p] || 0) < maxPerPose) || null;
-  const expectedPoseRef = useRef(expectedPose);
-  expectedPoseRef.current = expectedPose;
-
   const refreshStatus = useCallback(async () => {
     try {
       const st = await api("/api/status");
       setStatus(st);
       setRegTarget(st.registration.target_samples);
       setRegMin(st.registration.min_samples);
+      if (st.registration.max_samples) setRegMax(st.registration.max_samples);
+      if (st.registration.min_per_pose) setMinPerPose(st.registration.min_per_pose);
     } catch (_) {}
   }, []);
 
@@ -368,7 +375,9 @@ function App() {
     }
     stopWebcam();
     try {
-      const video = deviceId ? { deviceId: { exact: deviceId }, width: 640, height: 480 } : { width: 640, height: 480 };
+      const video = deviceId
+        ? { deviceId: { exact: deviceId }, width: 640, height: 480, frameRate: { ideal: 24, max: 30 } }
+        : { width: 640, height: 480, frameRate: { ideal: 24, max: 30 } };
       const stream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
       streamRef.current = stream;
       attachStream(regVideoRef.current, stream);
@@ -429,7 +438,8 @@ function App() {
       setRegId(res.registration_id);
       setRegTarget(res.target_samples);
       setRegMin(res.min_samples);
-      setMaxPerPose(res.max_per_pose || 2);
+      if (res.max_samples) setRegMax(res.max_samples);
+      if (res.min_per_pose) setMinPerPose(res.min_per_pose);
       setRegCounts({});
       setRegCovered([]);
       setRegMissing(res.required_pose_bins || POSE_ORDER);
@@ -438,7 +448,7 @@ function App() {
       setLighting(null);
       setRegReceipt(res);
       setRegStep(2);
-      setRegMsg({ text: "Session active for " + res.display_name + ". Follow the highlighted angle prompt.", err: false });
+      setRegMsg({ text: "Session active for " + res.display_name + ". Move naturally through all 7 angles in any order.", err: false });
     } catch (e) {
       setRegMsg({ text: e.message, err: true });
     }
@@ -448,13 +458,16 @@ function App() {
     setRegCovered(res.covered_pose_bins || []);
     setRegMissing(res.missing_pose_bins || []);
     setRegAccepted(res.accepted_count || 0);
-    setRegTarget(res.target_count || 14);
+    setRegTarget(res.target_count || 45);
+    if (res.max_samples) setRegMax(res.max_samples);
+    if (res.min_per_pose) setMinPerPose(res.min_per_pose);
     setRegCounts(res.pose_bin_counts || {});
-    if (res.max_per_pose) setMaxPerPose(res.max_per_pose);
     if (res.live_pose) setLivePose(res.live_pose);
     if (res.lighting) setLighting(res.lighting);
-    const allDone = (res.missing_pose_bins || []).length === 0 && (res.accepted_count || 0) >= (res.target_count || 14);
-    if (allDone) setRegStep(3);
+    const maxCap = res.max_samples || 70;
+    if ((res.missing_pose_bins || []).length === 0 && (res.accepted_count || 0) >= maxCap) {
+      setRegStep(3);
+    }
   }, []);
 
   const captureWebcamFrame = useCallback(async () => {
@@ -466,12 +479,13 @@ function App() {
       const res = await api("/api/register/frame", {
         registration_id: regId,
         image_data_url: img,
-        expected_pose_bin: expectedPoseRef.current,
+        expected_pose_bin: null,
       });
-      drawBox(regOverlayRef.current, regVideoRef.current, res.face_box, res.accepted ? "#22c55e" : "#f59e0b");
+      drawBox(regOverlayRef.current, regVideoRef.current, res.face_box, res.accepted ? "#22c55e" : "#f59e0b", res.other_face_boxes || []);
       applyFrameResult(res);
+      const closestNote = res.closest_face_selected ? " (closest face selected)" : "";
       setRegMsg({
-        text: res.accepted ? ("Captured: " + (POSE_LABELS[res.pose_bin] || res.pose_bin)) : ("Waiting: " + res.reason),
+        text: (res.accepted ? ("Captured: " + (POSE_LABELS[res.pose_bin] || res.pose_bin)) : ("Waiting: " + res.reason)) + closestNote,
         err: !res.accepted,
       });
     } catch (e) {
@@ -483,7 +497,7 @@ function App() {
 
   useEffect(() => {
     if (tab !== "register" || mode !== "webcam" || regStep !== 2 || !regId || !autoCapture) return;
-    const id = setInterval(() => { captureWebcamFrame(); }, 600);
+    const id = setInterval(() => { captureWebcamFrame(); }, 42);
     return () => clearInterval(id);
   }, [tab, mode, regStep, regId, autoCapture, captureWebcamFrame]);
 
@@ -502,7 +516,7 @@ function App() {
   const autoFillSynthPoses = async () => {
     if (!regId) return;
     for (const p of POSE_ORDER) {
-      for (let k = 0; k < 2; k++) {
+      for (let k = 0; k < minPerPose; k++) {
         await sendSynthPose(p, false);
       }
     }
@@ -589,7 +603,7 @@ function App() {
       setRecMsg({ text: "", err: false });
       setStatus(s => ({ ...s, counts: { ...s.counts, saved_heavy_embeddings: res.saved_heavy_embeddings } }));
       if (mode === "webcam") {
-        drawBox(recOverlayRef.current, recVideoRef.current, res.face_box, res.recognition_status === "matched" ? "#22c55e" : "#f59e0b");
+        drawBox(recOverlayRef.current, recVideoRef.current, res.face_box, res.recognition_status === "matched" ? "#22c55e" : "#f59e0b", res.other_face_boxes || []);
       }
       return res;
     } catch (e) {
@@ -714,7 +728,7 @@ function App() {
             <div class="stepper">
               ${[
                 [1, "Profile & Consent", "Identify user & start"],
-                [2, "Capture 7 Angles", "2 samples per angle"],
+                [2, "Capture 7 Angles", `At least ${minPerPose}+ per angle`],
                 [3, "Quality Check", "Filter outliers & dupes"],
                 [4, "Verify & Encrypt", "Live probe & save"],
               ].map(([num, title, sub]) => html`
@@ -769,16 +783,18 @@ function App() {
 
                 ${regStep >= 2 && regStep <= 4 && html`
                   <div>
-                    <div class=${"prompt-card " + (regStep >= 3 ? "ready" : "")}>
+                    <div class=${"prompt-card " + (regStep >= 3 || readyToFinalize ? "ready" : "")}>
                       <div>
                         <div class="prompt-title">
-                          ${regStep === 2 && expectedPose ? (POSE_HINTS[expectedPose] || expectedPose) : ""}
-                          ${regStep === 2 && !expectedPose ? "All 7 angles captured!" : ""}
+                          ${regStep === 2 && regMissing.length > 0 ? "Move head naturally across all angles (any order)" : ""}
+                          ${regStep === 2 && regMissing.length === 0 ? "All 7 angles covered! Keep capturing or proceed to Step 3" : ""}
                           ${regStep === 3 ? "Capture complete — run quality & duplicate check" : ""}
                           ${regStep === 4 ? "Look straight at the camera to verify & save" : ""}
                         </div>
                         <div class="prompt-sub">
-                          ${regStep === 2 && expectedPose ? `Target: ${POSE_LABELS[expectedPose]} (${regCounts[expectedPose] || 0}/${maxPerPose})` : `User: ${displayName} (${userCode})`}
+                          ${regStep === 2 && regMissing.length > 0
+                            ? `Still need ${minPerPose}+ frames: ${regMissing.map(p => POSE_LABELS[p] || p).join(", ")}`
+                            : `User: ${displayName} (${userCode}) · ${regAccepted}/${regMax} frames`}
                         </div>
                       </div>
                       ${lighting && html`<span class=${lightingPillClass}>${lighting.message}</span>`}
@@ -860,21 +876,20 @@ function App() {
               <!-- RIGHT: Clean 7-Angle Progress & Collapsible Technical Details -->
               <div class="card">
                 <h2>Angle Checklist</h2>
-                <div class="progress"><div style=${{ width: pct + "%" }}></div></div>
+                <div class="progress"><div style=${{ width: Math.min(100, Math.round((regCovered.length / POSE_ORDER.length) * 100)) + "%" }}></div></div>
                 <div class="status-sub" style=${{ display: "flex", justifyContent: "space-between" }}>
-                  <span>${regAccepted} / ${regTarget} samples captured</span>
+                  <span>${regAccepted} frames captured (min ${regMin}, max ${regMax})</span>
                   <span>${regCovered.length} / ${POSE_ORDER.length} angles covered</span>
                 </div>
 
                 <div class="pose-grid">
                   ${POSE_ORDER.map(p => {
                     const c = regCounts[p] || 0;
-                    const done = c >= maxPerPose;
-                    const isCur = regStep === 2 && expectedPose === p;
+                    const done = c >= minPerPose;
                     return html`
-                      <div key=${p} class=${"pose-chip " + (done ? "done" : isCur ? "current" : "")}>
+                      <div key=${p} class=${"pose-chip " + (done ? "done" : "")}>
                         <span>${POSE_LABELS[p]}</span>
-                        <span>${done ? "✓" : `${c}/${maxPerPose}`}</span>
+                        <span>${done ? `✓ ${c}` : `${c} / ${minPerPose}+`}</span>
                       </div>
                     `;
                   })}
@@ -882,7 +897,7 @@ function App() {
 
                 ${regStep === 2 && readyToFinalize && html`
                   <button class="btn amber lg" style=${{ marginTop: "6px" }} onClick=${finalizeRegistration}>
-                    All Angles Ready — Proceed to Step 3
+                    All 7 Angles Covered (${regAccepted} frames) — Proceed to Step 3
                   </button>
                 `}
 
@@ -890,7 +905,7 @@ function App() {
                   <summary>Technical Details (Live Pose Metrics & Receipt JSON)</summary>
                   ${livePose && html`
                     <div class="status-sub" style=${{ marginTop: "8px" }}>
-                      Yaw: <strong>${livePose.yaw.toFixed(3)}</strong> (slight ≥ 0.12, far ≥ 0.24) &middot; Pitch: <strong>${livePose.pitch.toFixed(3)}</strong> (up ≤ 0.49, down ≥ 0.55)
+                      Yaw: <strong>${livePose.yaw.toFixed(3)}</strong> (slight ≥ 0.12, far ≥ 0.24) &middot; Pitch: <strong>${livePose.pitch.toFixed(3)}</strong> (up ≤ 0.51, down ≥ 0.61)
                     </div>
                   `}
                   <pre class="json">${JSON.stringify(regReceipt, null, 2)}</pre>
@@ -984,7 +999,7 @@ function App() {
                 </div>
                 <div class="status-sub">
                   ${recResult
-                    ? `Status: ${recResult.recognition_status} | Faces: ${recResult.face_count} | Latency: ${recResult.latency_ms} ms${recResult.reason ? " | Reason: " + recResult.reason : ""}`
+                    ? `Status: ${recResult.recognition_status} | Faces: ${recResult.face_count}${recResult.closest_face_selected ? " (recognizing closest)" : ""} | Latency: ${recResult.latency_ms} ms${recResult.reason ? " | Reason: " + recResult.reason : ""}`
                     : "Status: — | Faces: 0 | Latency: —"}
                 </div>
               </div>
