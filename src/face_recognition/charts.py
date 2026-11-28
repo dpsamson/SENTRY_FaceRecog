@@ -226,11 +226,16 @@ def render_latency_svg(latency_profile: Mapping[str, Any]) -> str:
     )
     y_max = max_val * 1.2
 
+    bench_label = (
+        "synthetic pipeline benchmark"
+        if latency_profile.get("protocol_only", True)
+        else "real YOLOv11-face + ArcFace benchmark"
+    )
     lines = _svg_header(
         w, h,
         "Pipeline Latency Profile (p50 & p95 ms)",
         f"runtime={hw.get('runtime', 'cpu')} | runs={latency_profile.get('runs', 0)} | "
-        f"python={hw.get('python_version', '')} | synthetic pipeline benchmark",
+        f"python={hw.get('python_version', '')} | {bench_label}",
     )
 
     for i in range(5):
