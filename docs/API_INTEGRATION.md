@@ -36,3 +36,30 @@ port = MockFacePort("face-entry-01", tasks, clock, validate=validate)
 Real HTTPS/WSS transport remains disabled until blockers **B03 / B04 / B05 / B07 / B09**
 are closed (approved HTTP/WS contracts, device key provisioning, TLS/time verification,
 privacy custodian sign-off, and official user/template UUID mapping).
+
+
+---
+
+## Backend Handoff — Frozen Contract 1.1.0 (`backend_v1.py`)
+
+Implemented in `src/face_recognition/backend_v1.py` and `scripts/run_backend_worker.py` against the backend team's frozen OpenAPI 1.1.0 handoff (`guide/handoff_backend/openapi.yaml`):
+
+| Route | Method | Client Method | Notes |
+|---|---|---|---|
+| `/api/v1/face-service/work` | `GET` | `poll_work()` | Polls open entry attempts (`poll_after_seconds: 2`); WebSocket fallback `/api/v1/ws/device` (`sentry.live.v1`, topic `face_work`). |
+| `/api/v1/lanes/events` | `POST` | `submit_face_observation()` | Flat `R4FaceObservation` (`kind: "face"`, `match_status`: `MATCH`/`NO_MATCH`/`MULTIPLE`, `score: null` in mock mode, `202 Accepted`). |
+| `/api/v1/face-service/enrollments` | `GET` | `poll_enrollments()` | Polls admin-started registration tasks. |
+| `/api/v1/face-service/enrollments/{enrollment_id}/result` | `POST` | `submit_enrollment_result()` | Enforces FIX-02 C5 (`processing`, `completed` with `mock-...` `template_id` + `template_version`, or `failed`/`rejected` with `reason_code`). |
+| `/api/v1/devices/heartbeats` | `POST` | `send_heartbeat()` | Sends every 60 s with `boot_id` (UUID) and monotonic `sequence_number` (`202 Accepted`). |
+
+### Running Against the Local Backend Dev Server
+
+1. Set `BACKEND_BASE_URL=http://127.0.0.1:8765`, `BACKEND_DEVICE_KEY=<device-key>`, and `PRODUCER_ID=demo-face-cam-01` in `.env` (never commit `.env`).
+2. Run a single-pass smoke check:
+   ```powershell
+   .\.venv\Scripts\python.exe scripts\run_backend_worker.py --once
+   ```
+3. If running the local demo webapp at the same time as the backend dev server (which also binds `127.0.0.1:8765`), run the demo webapp on port `8766`:
+   ```powershell
+   .\.venv\Scripts\python.exe scripts\run_demo_webapp.py --port 8766
+   ```
