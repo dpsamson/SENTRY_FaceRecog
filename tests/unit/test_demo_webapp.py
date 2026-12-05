@@ -3,18 +3,20 @@ from __future__ import annotations
 
 import json
 import threading
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener
 
 import pytest
 
 from face_recognition.demo_webapp.backend import DemoRuntime, create_demo_server
+
+_DIRECT_OPENER = build_opener(ProxyHandler({}))
 
 
 def _http_json(url: str, payload: dict | None = None) -> tuple[int, dict]:
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     headers = {"Content-Type": "application/json"} if payload is not None else {}
     req = Request(url, data=data, headers=headers, method="POST" if payload is not None else "GET")
-    with urlopen(req, timeout=5) as resp:
+    with _DIRECT_OPENER.open(req, timeout=5) as resp:
         return resp.status, json.loads(resp.read().decode("utf-8"))
 
 
@@ -85,7 +87,7 @@ def test_demo_http_server_serves_html_and_api(tmp_path):
     thread.start()
     try:
         base = f"http://127.0.0.1:{port}"
-        with urlopen(base + "/", timeout=5) as resp:
+        with _DIRECT_OPENER.open(base + "/", timeout=5) as resp:
             html = resp.read().decode("utf-8")
             assert resp.status == 200
             assert "SENTRY Facial Recognition" in html

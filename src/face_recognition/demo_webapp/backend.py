@@ -22,9 +22,11 @@ import cv2
 import numpy as np
 
 from ..alignment import AlignmentError, align_face
+from ..capture import CameraDisconnectedError, CaptureError
 from ..detection import DetectionStatus, FaceDetection, assess_quality, create_detector, detect_faces
 from ..embeddings import Embedding, EmbeddingError, FakeEmbedder
 from ..events import build_face_event
+from ..hikvision import HikvisionConfig, create_hikvision_source
 from ..matching import FaceMatcher, RecognitionPolicy
 from ..preprocessing import PreprocessingConfig
 from ..registration import (
@@ -187,6 +189,7 @@ class DemoRuntime:
         *,
         runtime_dir: str | Path | None = None,
         config_path: str | Path = DEFAULT_CONFIG,
+        ip_camera_source: Any | None = None,
     ):
         self._lock = threading.RLock()
         self._root = Path(runtime_dir).resolve() if runtime_dir else default_runtime_dir()
@@ -225,6 +228,12 @@ class DemoRuntime:
         self._webcam_ready = False
         self._webcam_reason = ""
         self._init_live_engine()
+
+        # Hikvision IP camera (RTSP or ISAPI, initialized lazily on first frame/stream)
+        self._hik_cfg = HikvisionConfig.from_env()
+        self._ip_cam_source = ip_camera_source
+        self._ip_cam_lock = threading.Lock()
+        self._ip_cam_error = ""
 
         # Active registration sessions: session_id -> dict
         self._sessions: dict[str, dict[str, Any]] = {}
@@ -277,17 +286,49 @@ class DemoRuntime:
             self._live_store = store
             self._live_matcher = FaceMatcher(store, self._policy, spec=emb.spec)
             self._webcam_ready = True
-            self._webcam_reason = "YuNet + ArcFace ONNX loaded"
+            self._webcam_reason = "YOLOv11-face + ArcFace ONNX loaded"
         except Exception as exc:
             self._webcam_ready = False
             self._webcam_reason = str(exc)
 
+    def _ensure_ip_camera(self) -> Any:
+        with self._ip_cam_lock:
+            if self._ip_cam_source is not None:
+                return self._ip_cam_source
+            if not self._hik_cfg.is_configured:
+                raise CaptureError(
+                    "Hikvision IP camera is not configured (set HIKVISION_HOST, HIKVISION_USER, HIKVISION_PASS in .env)"
+                )
+            self._ip_cam_source = create_hikvision_source(self._hik_cfg)
+            self._ip_cam_error = ""
+            return self._ip_cam_source
+
+    def grab_ip_camera_frame(self) -> np.ndarray:
+        """Read the latest BGR frame from the configured Hikvision IP camera."""
+        src = self._ensure_ip_camera()
+        try:
+            captured = src.read_frame()
+        except CameraDisconnectedError as exc:
+            self._ip_cam_error = str(exc)
+            raise
+        if captured is None:
+            raise CameraDisconnectedError("No frame available from Hikvision IP camera yet")
+        self._ip_cam_error = ""
+        return captured.image_bgr
+
+    def grab_ip_camera_jpeg(self, quality: int = 80) -> bytes:
+        frame = self.grab_ip_camera_frame()
+        ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)])
+        if not ok:
+            raise CaptureError("Failed to encode IP camera frame to JPEG")
+        return bytes(buf)
+
     def _store_for(self, mode: str) -> LocalProtectedTemplateStore:
         if mode == "synthetic":
             return self._synth_store
-        if mode == "webcam":
+        if mode in ("webcam", "ip_camera"):
             if not self._webcam_ready or self._live_store is None:
-                raise RuntimeError(f"Live webcam weights not ready: {self._webcam_reason}")
+                raise RuntimeError(f"Live ONNX weights not ready: {self._webcam_reason}")
             return self._live_store
         raise ValueError(f"Unknown mode: {mode!r}")
 
@@ -300,10 +341,24 @@ class DemoRuntime:
     # ------------------------------------------------------------ API methods
     def status(self) -> dict[str, Any]:
         with self._lock:
+            ip_configured = self._hik_cfg.is_configured or (self._ip_cam_source is not None)
+            ip_ready = ip_configured and self._webcam_ready
+            ip_status = (
+                f"Hikvision {self._hik_cfg.transport.upper()} ({self._hik_cfg.redacted_url})"
+                if ip_configured
+                else "Set HIKVISION_HOST, HIKVISION_USER, HIKVISION_PASS in .env"
+            )
+            if self._ip_cam_error:
+                ip_status = self._ip_cam_error
             return {
                 "synthetic_ready": True,
                 "webcam_ready": self._webcam_ready,
                 "webcam_status": self._webcam_reason,
+                "ip_camera_configured": ip_configured,
+                "ip_camera_ready": ip_ready,
+                "ip_camera_transport": self._hik_cfg.transport,
+                "ip_camera_url": self._hik_cfg.redacted_url,
+                "ip_camera_status": ip_status,
                 "producer_id": self._producer_id,
                 "policy": {
                     "threshold_config_version": self._policy.threshold_config_version,
@@ -329,7 +384,7 @@ class DemoRuntime:
 
     def gallery(self, mode: str = "synthetic") -> dict[str, Any]:
         with self._lock:
-            if mode == "webcam" and self._live_store is None:
+            if mode in ("webcam", "ip_camera") and self._live_store is None:
                 return {"mode": mode, "users": [], "revoked": []}
             store = self._store_for(mode)
             active_codes = {r.user_code for r in store.active_templates()}
@@ -505,11 +560,15 @@ class DemoRuntime:
                 frame = _synthetic_frame(seed=self._sample_seq)
                 face_box = [60, 56, 120, 132]
             else:
-                if not image_data_url:
-                    raise RegistrationError("image_data_url is required in webcam mode")
-                frame = _decode_base64_image(image_data_url)
+                if mode == "ip_camera":
+                    frame = self.grab_ip_camera_frame()
+                else:
+                    if not image_data_url:
+                        raise RegistrationError("image_data_url is required in webcam mode")
+                    frame = _decode_base64_image(image_data_url)
                 ts = now
                 entry["clock_box"][0] = ts
+                frame_size = [int(frame.shape[1]), int(frame.shape[0])]
                 det = detect_faces(frame, self._live_detector, max_pixels=self._preproc.limits.max_pixels)
                 other_face_boxes: list[list[float]] = []
                 closest_face_selected = False
@@ -566,7 +625,7 @@ class DemoRuntime:
                 session,
                 frame,
                 ts,
-                expected_pose_bin=expected_pose_bin if mode == "webcam" else None,
+                expected_pose_bin=expected_pose_bin if mode in ("webcam", "ip_camera") else None,
             )
             counts = session.pose_bin_counts
             min_per_pose = self._reg_cfg.min_samples_per_pose_bin
@@ -585,10 +644,11 @@ class DemoRuntime:
                 "pose_bin_counts": counts,
                 "max_per_pose": self._reg_cfg.max_samples_per_pose_bin,
                 "face_box": face_box,
-                "other_face_boxes": other_face_boxes if mode == "webcam" else [],
-                "closest_face_selected": closest_face_selected if mode == "webcam" else False,
-                "live_pose": live_pose if mode == "webcam" else None,
-                "lighting": lighting if mode == "webcam" else None,
+                "frame_size": frame_size if mode in ("webcam", "ip_camera") else [240, 240],
+                "other_face_boxes": other_face_boxes if mode in ("webcam", "ip_camera") else [],
+                "closest_face_selected": closest_face_selected if mode in ("webcam", "ip_camera") else False,
+                "live_pose": live_pose if mode in ("webcam", "ip_camera") else None,
+                "lighting": lighting if mode in ("webcam", "ip_camera") else None,
             }
 
     def finalize_registration(self, *, registration_id: str) -> dict[str, Any]:
@@ -598,7 +658,7 @@ class DemoRuntime:
                 raise RegistrationError("Unknown or closed registration_id")
             svc: RegistrationService = entry["service"]
             session = entry["session"]
-            if entry["mode"] == "webcam":
+            if entry["mode"] in ("webcam", "ip_camera"):
                 entry["clock_box"][0] = datetime.now(timezone.utc)
             res = svc.finalize(session)
             return {
@@ -634,6 +694,10 @@ class DemoRuntime:
                     self._synth_embedder, session.user_code, sample=500 + self._sample_seq, noise=0.18
                 )
                 probe_frames = [_synthetic_frame(seed=900 + i) for i in range(max(self._reg_cfg.probe_min_frames, 2))]
+            elif mode == "ip_camera":
+                needed = max(self._reg_cfg.probe_min_frames, 2)
+                probe_frames = [self.grab_ip_camera_frame() for _ in range(needed)]
+                entry["clock_box"][0] = datetime.now(timezone.utc)
             else:
                 if not probe_data_urls:
                     raise RegistrationError("probe_data_urls required in webcam mode")
@@ -701,7 +765,7 @@ class DemoRuntime:
                 preprocessing=self._preproc,
                 template_store=store,
                 config=self._reg_cfg,
-                mode=mode,
+                mode="webcam" if mode == "ip_camera" else mode,
             )
             receipt = svc.withdraw(user_code, approval_ref="demo-withdrawal")
             return {"receipt": receipt.to_dict()}
@@ -730,6 +794,7 @@ class DemoRuntime:
             }
 
             face_box = None
+            frame_size = [240, 240]
             other_face_boxes: list[list[float]] = []
             closest_face_selected = False
             wire_face_count: int | None = None
@@ -767,11 +832,15 @@ class DemoRuntime:
                     )
             else:
                 if not self._webcam_ready or self._live_detector is None or self._live_embedder is None or self._live_matcher is None:
-                    raise RuntimeError(f"Live webcam weights not ready: {self._webcam_reason}")
-                if not image_data_url:
-                    raise ValueError("image_data_url is required in webcam mode")
+                    raise RuntimeError(f"Live ONNX weights not ready: {self._webcam_reason}")
+                if mode == "ip_camera":
+                    frame = self.grab_ip_camera_frame()
+                else:
+                    if not image_data_url:
+                        raise ValueError("image_data_url is required in webcam mode")
+                    frame = _decode_base64_image(image_data_url)
                 model_version = self._live_embedder.spec.model_version
-                frame = _decode_base64_image(image_data_url)
+                frame_size = [int(frame.shape[1]), int(frame.shape[0])]
                 det = detect_faces(frame, self._live_detector, max_pixels=self._preproc.limits.max_pixels)
                 if det.status == DetectionStatus.NO_FACE:
                     early_exit = True
@@ -853,6 +922,7 @@ class DemoRuntime:
                 "runner_up_score": round(ru, 4) if ru is not None else None,
                 "margin": round(margin, 4) if margin is not None else None,
                 "face_box": face_box,
+                "frame_size": frame_size,
                 "other_face_boxes": other_face_boxes,
                 "latency_ms": duration_ms,
                 "early_exit_saved_embedding": early_exit,
@@ -912,6 +982,45 @@ def create_demo_server(
                 except Exception as exc:
                     self._send_json(400, {"error": str(exc)})
                 return
+            if parsed.path == "/api/camera/frame":
+                try:
+                    jpg = rt.grab_ip_camera_jpeg()
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "image/jpeg")
+                    self.send_header("Content-Length", str(len(jpg)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    self.wfile.write(jpg)
+                except Exception as exc:
+                    self._send_json(503, {"error": str(exc)})
+                return
+            if parsed.path == "/api/camera/stream":
+                try:
+                    # Verify camera can yield an initial frame before opening the MJPEG stream.
+                    first_jpg = rt.grab_ip_camera_jpeg()
+                except Exception as exc:
+                    self._send_json(503, {"error": str(exc)})
+                    return
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                try:
+                    jpg = first_jpg
+                    while True:
+                        part = (
+                            b"--frame\r\n"
+                            b"Content-Type: image/jpeg\r\n"
+                            + f"Content-Length: {len(jpg)}\r\n\r\n".encode("ascii")
+                            + jpg
+                            + b"\r\n"
+                        )
+                        self.wfile.write(part)
+                        self.wfile.flush()
+                        time.sleep(0.066)  # ~15 fps preview stream
+                        jpg = rt.grab_ip_camera_jpeg()
+                except (BrokenPipeError, ConnectionResetError, OSError, CaptureError):
+                    return
             self._send_json(404, {"error": "Not found"})
 
         def do_POST(self) -> None:  # noqa: N802

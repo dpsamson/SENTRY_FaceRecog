@@ -153,7 +153,7 @@
     border-radius: 12px; overflow: hidden; aspect-ratio: 4/3;
     display: flex; align-items: center; justify-content: center;
   }
-  .video-wrap video, .video-wrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .video-wrap video, .video-wrap img, .video-wrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 
   .pose-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 8px; margin: 12px 0; }
   .pose-chip {
@@ -248,10 +248,12 @@ function grabVideoDataUrl(videoEl) {
   return c.toDataURL("image/jpeg", 0.85);
 }
 
-function drawBox(canvasEl, videoEl, box, color = "#22c55e", otherBoxes = []) {
-  if (!canvasEl || !videoEl) return;
-  canvasEl.width = videoEl.videoWidth || 640;
-  canvasEl.height = videoEl.videoHeight || 480;
+function drawBox(canvasEl, videoEl, box, color = "#22c55e", otherBoxes = [], frameSize = null) {
+  if (!canvasEl) return;
+  const w = (frameSize && frameSize[0]) || (videoEl && videoEl.videoWidth) || (videoEl && videoEl.naturalWidth) || 640;
+  const h = (frameSize && frameSize[1]) || (videoEl && videoEl.videoHeight) || (videoEl && videoEl.naturalHeight) || 480;
+  canvasEl.width = w;
+  canvasEl.height = h;
   const ctx = canvasEl.getContext("2d");
   ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
   if (otherBoxes && otherBoxes.length) {
@@ -270,12 +272,17 @@ function drawBox(canvasEl, videoEl, box, color = "#22c55e", otherBoxes = []) {
 
 function App() {
   const [tab, setTab] = useState("register");
-  const [mode, setMode] = useState("webcam");
+  const [mode, setMode] = useState("ip_camera");
   const [status, setStatus] = useState({
     webcam_ready: false,
     webcam_status: "Checking...",
+    ip_camera_configured: false,
+    ip_camera_ready: false,
+    ip_camera_transport: "rtsp",
+    ip_camera_url: "",
+    ip_camera_status: "Checking...",
     policy: { accept_threshold: 0.65, reject_threshold: 0.45 },
-    registration: { min_samples: 7, target_samples: 14, required_pose_bins: POSE_ORDER },
+    registration: { min_samples: 35, target_samples: 45, max_samples: 70, min_per_pose: 5, required_pose_bins: POSE_ORDER },
     counts: { synthetic_active: 0, webcam_active: 0, saved_heavy_embeddings: 0 },
   });
   const [gallery, setGallery] = useState([]);
@@ -351,7 +358,7 @@ function App() {
 
   useEffect(() => {
     refreshStatus();
-    refreshGallery("webcam");
+    refreshGallery("ip_camera");
   }, [refreshStatus, refreshGallery]);
 
   const stopWebcam = useCallback(() => {
@@ -408,7 +415,7 @@ function App() {
   const handleModeSwitch = async (nextMode) => {
     stopContinuous();
     setMode(nextMode);
-    setConsentRef(nextMode === "webcam" ? "consent-u008-2026" : "synthetic-fixture");
+    setConsentRef(nextMode === "synthetic" ? "synthetic-fixture" : "consent-u001-2026");
     setLighting(null);
     setLivePose(null);
     await refreshStatus();
@@ -424,8 +431,8 @@ function App() {
   // ---------------- Registration actions ----------------
   const startRegistration = async () => {
     try {
-      // In webcam mode, automatically record local consent first so operator has a 1-click start
-      if (mode === "webcam") {
+      // In live camera modes, automatically record local consent first for 1-click start
+      if (mode === "webcam" || mode === "ip_camera") {
         await api("/api/consent/grant", { user_code: userCode.trim(), consent_ref: consentRef.trim() });
       }
       const res = await api("/api/register/start", {
@@ -472,8 +479,11 @@ function App() {
 
   const captureWebcamFrame = useCallback(async () => {
     if (!regId || regBusyRef.current || regStep !== 2) return;
-    const img = grabVideoDataUrl(regVideoRef.current);
-    if (!img) return;
+    let img = null;
+    if (mode === "webcam") {
+      img = grabVideoDataUrl(regVideoRef.current);
+      if (!img) return;
+    }
     regBusyRef.current = true;
     try {
       const res = await api("/api/register/frame", {
@@ -481,7 +491,14 @@ function App() {
         image_data_url: img,
         expected_pose_bin: null,
       });
-      drawBox(regOverlayRef.current, regVideoRef.current, res.face_box, res.accepted ? "#22c55e" : "#f59e0b", res.other_face_boxes || []);
+      drawBox(
+        regOverlayRef.current,
+        regVideoRef.current,
+        res.face_box,
+        res.accepted ? "#22c55e" : "#f59e0b",
+        res.other_face_boxes || [],
+        res.frame_size || null,
+      );
       applyFrameResult(res);
       const closestNote = res.closest_face_selected ? " (closest face selected)" : "";
       setRegMsg({
@@ -493,10 +510,10 @@ function App() {
     } finally {
       regBusyRef.current = false;
     }
-  }, [regId, regStep, applyFrameResult]);
+  }, [regId, regStep, mode, applyFrameResult]);
 
   useEffect(() => {
-    if (tab !== "register" || mode !== "webcam" || regStep !== 2 || !regId || !autoCapture) return;
+    if (tab !== "register" || (mode !== "webcam" && mode !== "ip_camera") || regStep !== 2 || !regId || !autoCapture) return;
     const id = setInterval(() => { captureWebcamFrame(); }, 42);
     return () => clearInterval(id);
   }, [tab, mode, regStep, regId, autoCapture, captureWebcamFrame]);
@@ -595,15 +612,24 @@ function App() {
 
   const runSingleRecognize = useCallback(async () => {
     try {
-      const payload = mode === "webcam"
-        ? { mode: "webcam", lane_id: recLane, image_data_url: grabVideoDataUrl(recVideoRef.current) }
-        : { mode: "synthetic", lane_id: recLane, synthetic_scenario: synthScenario, synthetic_user_code: synthUser || null };
+      const payload = mode === "ip_camera"
+        ? { mode: "ip_camera", lane_id: recLane }
+        : mode === "webcam"
+          ? { mode: "webcam", lane_id: recLane, image_data_url: grabVideoDataUrl(recVideoRef.current) }
+          : { mode: "synthetic", lane_id: recLane, synthetic_scenario: synthScenario, synthetic_user_code: synthUser || null };
       const res = await api("/api/recognize", payload);
       setRecResult(res);
       setRecMsg({ text: "", err: false });
       setStatus(s => ({ ...s, counts: { ...s.counts, saved_heavy_embeddings: res.saved_heavy_embeddings } }));
-      if (mode === "webcam") {
-        drawBox(recOverlayRef.current, recVideoRef.current, res.face_box, res.recognition_status === "matched" ? "#22c55e" : "#f59e0b", res.other_face_boxes || []);
+      if (mode === "webcam" || mode === "ip_camera") {
+        drawBox(
+          recOverlayRef.current,
+          recVideoRef.current,
+          res.face_box,
+          res.recognition_status === "matched" ? "#22c55e" : "#f59e0b",
+          res.other_face_boxes || [],
+          res.frame_size || null,
+        );
       }
       return res;
     } catch (e) {
@@ -629,7 +655,7 @@ function App() {
     const tick = async () => {
       if (cancelled) return;
       if (standbyRef.current && autoPause) {
-        const wake = mode === "webcam" ? detectMotion() : synthScenario !== "no_face";
+        const wake = mode === "webcam" ? detectMotion() : mode === "ip_camera" ? true : synthScenario !== "no_face";
         if (!wake) {
           setPowerPill({ cls: "amber", text: "STANDBY — Paused (no face / static scene)" });
           contTimerRef.current = setTimeout(tick, 850);
@@ -694,13 +720,19 @@ function App() {
         </div>
         <div class="controls">
           <div class="mode-switch">
+            <button class=${mode === "ip_camera" ? "active" : ""} onClick=${() => handleModeSwitch("ip_camera")}>IP Camera (Hikvision)</button>
+            <button class=${mode === "webcam" ? "active" : ""} onClick=${() => handleModeSwitch("webcam")}>Local Webcam</button>
             <button class=${mode === "synthetic" ? "active" : ""} onClick=${() => handleModeSwitch("synthetic")}>Synthetic Demo</button>
-            <button class=${mode === "webcam" ? "active" : ""} onClick=${() => handleModeSwitch("webcam")}>Live Webcam</button>
           </div>
           ${mode === "webcam" && cameras.length > 0 && html`
             <select style=${{ width: "auto", maxWidth: "200px" }} value=${selectedCam} onChange=${e => { setSelectedCam(e.target.value); ensureWebcam(e.target.value); }}>
               ${cameras.map((c, i) => html`<option key=${c.deviceId} value=${c.deviceId}>${c.label || ("Camera " + (i + 1))}</option>`)}
             </select>
+          `}
+          ${mode === "ip_camera" && html`
+            <span class=${status.ip_camera_ready ? "pill green" : "pill amber"}>
+              ${status.ip_camera_configured ? `IP Cam: ${(status.ip_camera_transport || "rtsp").toUpperCase()}` : "IP Cam: Not Configured"}
+            </span>
           `}
           <span class=${status.webcam_ready ? "pill green" : "pill amber"}>
             ${status.webcam_ready ? "ONNX Weights: Ready" : "ONNX Weights: Not Configured"}
@@ -716,6 +748,11 @@ function App() {
       </nav>
 
       <main>
+        ${mode === "ip_camera" && !status.ip_camera_ready && html`
+          <div class="banner-warn">
+            Hikvision IP Camera is not ready (${status.ip_camera_status}). Set <code>HIKVISION_HOST</code>, <code>HIKVISION_USER</code>, <code>HIKVISION_PASS</code> (and <code>CAMERA_TRANSPORT=rtsp</code> or <code>isapi</code>) in <code>.env</code>, or switch to Local Webcam / Synthetic Demo.
+          </div>
+        `}
         ${mode === "webcam" && !status.webcam_ready && html`
           <div class="banner-warn">
             Live Webcam ONNX weights are not configured (${status.webcam_status}). Check DETECTOR_MODEL_PATH, weights_sha256, and MODEL_PATH, or use Synthetic Demo mode.
@@ -775,7 +812,7 @@ function App() {
 
                     <div style=${{ marginTop: "16px" }}>
                       <button class="btn lg" onClick=${startRegistration}>
-                        ${mode === "webcam" ? "Record Consent & Start Capture" : "Start Synthetic Registration"}
+                        ${mode === "synthetic" ? "Start Synthetic Registration" : "Record Consent & Start Capture"}
                       </button>
                     </div>
                   </div>
@@ -800,10 +837,12 @@ function App() {
                       ${lighting && html`<span class=${lightingPillClass}>${lighting.message}</span>`}
                     </div>
 
-                    ${mode === "webcam" ? html`
+                    ${mode === "webcam" || mode === "ip_camera" ? html`
                       <div>
                         <div class="video-wrap">
-                          <video ref=${regVideoRef} autoPlay playsInline muted></video>
+                          ${mode === "ip_camera"
+                            ? html`<img ref=${regVideoRef} src="/api/camera/stream" alt="Hikvision IP Camera Stream" />`
+                            : html`<video ref=${regVideoRef} autoPlay playsInline muted></video>`}
                           <canvas ref=${regOverlayRef}></canvas>
                         </div>
                         ${regStep === 2 && html`
@@ -948,10 +987,12 @@ function App() {
                 </div>
               </div>
 
-              ${mode === "webcam" ? html`
+              ${mode === "webcam" || mode === "ip_camera" ? html`
                 <div>
                   <div class="video-wrap">
-                    <video ref=${recVideoRef} autoPlay playsInline muted></video>
+                    ${mode === "ip_camera"
+                      ? html`<img ref=${recVideoRef} src="/api/camera/stream" alt="Hikvision IP Camera Stream" />`
+                      : html`<video ref=${recVideoRef} autoPlay playsInline muted></video>`}
                     <canvas ref=${recOverlayRef}></canvas>
                   </div>
                   <canvas ref=${motionCanvasRef} width="64" height="48" style=${{ display: "none" }}></canvas>

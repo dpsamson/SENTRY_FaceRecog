@@ -26,7 +26,7 @@ import re
 import time
 from typing import Any, Callable, Mapping
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener
 from uuid import UUID, uuid4
 
 CONTRACT_VERSION = "1.1.0"
@@ -392,6 +392,9 @@ def build_enrollment_result(
 TransportFn = Callable[[str, str, dict[str, str], bytes | None, float], tuple[int, dict[str, str], bytes]]
 
 
+_DIRECT_OPENER = build_opener(ProxyHandler({}))
+
+
 def _urllib_transport(
     method: str,
     url: str,
@@ -401,7 +404,7 @@ def _urllib_transport(
 ) -> tuple[int, dict[str, str], bytes]:
     req = Request(url, data=body, headers=headers, method=method)
     try:
-        with urlopen(req, timeout=timeout_s) as resp:
+        with _DIRECT_OPENER.open(req, timeout=timeout_s) as resp:
             return int(resp.status), dict(resp.headers.items()), resp.read()
     except HTTPError as exc:
         raw = exc.read() if exc.fp is not None else b""

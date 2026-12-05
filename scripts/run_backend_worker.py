@@ -3,12 +3,15 @@
 Connects to the SENTRY backend dev server (`http://127.0.0.1:8765` by default) using
 `BACKEND_BASE_URL`, `BACKEND_DEVICE_KEY`, and `PRODUCER_ID` (from `.env` or environment):
   - Sends `POST /api/v1/devices/heartbeats` every 60 s
-  - Polls `GET /api/v1/face-service/work` every `poll_after_seconds` (~2 s) and submits
-    `R4FaceObservation` to `POST /api/v1/lanes/events`
+  - Polls `GET /api/v1/face-service/work` every `poll_after_seconds` (~2 s), captures a
+    live frame from the configured Hikvision IP camera (RTSP or ISAPI), runs YOLOv11-face
+    + ArcFace against the local encrypted template store (selecting the closest face),
+    and submits `R4FaceObservation` to `POST /api/v1/lanes/events`
   - Polls `GET /api/v1/face-service/enrollments` and reports mock enrollment lifecycle
     (`processing` -> `completed` with `template_id: "mock-..."`)
 
-Never prints or logs `BACKEND_DEVICE_KEY`, images, or biometric embeddings.
+Use `--camera-mode synthetic` to smoke-test against the backend without a camera.
+Never prints or logs `BACKEND_DEVICE_KEY`, `HIKVISION_PASS`, images, or embeddings.
 """
 from __future__ import annotations
 
@@ -19,14 +22,24 @@ import sys
 import time
 from uuid import uuid4
 
+from face_recognition.alignment import AlignmentError, align_face
 from face_recognition.backend_v1 import (
     EnrollmentTask,
     FaceWorkItem,
     SentryBackendV1Client,
     build_r4_face_observation,
 )
+from face_recognition.capture import CameraDisconnectedError, CaptureError
+from face_recognition.detection import DetectionStatus, assess_quality, create_detector, detect_faces
+from face_recognition.embeddings import EmbeddingError
+from face_recognition.hikvision import HikvisionConfig, create_hikvision_source
+from face_recognition.matching import FaceMatcher, RecognitionPolicy
+from face_recognition.preprocessing import PreprocessingConfig
+from face_recognition.template_store import LocalProtectedTemplateStore, generate_store_key, load_key_from_ref
+from face_recognition.utils import load_config
 
 ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_CONFIG = ROOT / "configs" / "entry.example.yaml"
 
 
 def _load_dotenv(path: Path) -> None:
@@ -40,21 +53,94 @@ def _load_dotenv(path: Path) -> None:
         os.environ.setdefault(k.strip(), v.strip())
 
 
-def _handle_work_item_synthetic(
+def _default_live_store_dir() -> Path:
+    base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / ".local" / "share"))
+    return base / "SENTRY_Face_Demo"
+
+
+class _LiveIpCameraPipeline:
+    """Runs YOLOv11-face + ArcFace on fresh Hikvision IP camera frames."""
+
+    def __init__(self, config_path: Path, hik_cfg: HikvisionConfig):
+        from face_recognition.arcface_onnx import create_embedder
+
+        cfg = load_config(config_path)
+        self._preproc = PreprocessingConfig.from_config(cfg)
+        self._policy = RecognitionPolicy.from_config(cfg)
+        self._detector = create_detector(cfg)
+        self._embedder = create_embedder(cfg)
+        self._model_version = self._embedder.spec.model_version
+
+        store_root = Path(os.environ.get("PRIVATE_TEMPLATE_ROOT", "").strip() or (_default_live_store_dir() / "live_store"))
+        key_ref = os.environ.get("TEMPLATE_STORE_KEY_REF", "").strip()
+        if key_ref:
+            key = load_key_from_ref(key_ref)
+        else:
+            key_file = _default_live_store_dir() / "store.key"
+            key_file.parent.mkdir(parents=True, exist_ok=True)
+            if key_file.is_file():
+                key = load_key_from_ref(f"file:{key_file}")
+            else:
+                key = generate_store_key()
+                key_file.write_text(key.hex(), encoding="utf-8")
+
+        self._store = LocalProtectedTemplateStore(
+            store_root,
+            spec=self._embedder.spec,
+            key=key,
+            demo_mode=True,
+            model_sha256=str((cfg.get("model") or {}).get("sha256") or ""),
+        )
+        self._matcher = FaceMatcher(self._store, self._policy, spec=self._embedder.spec)
+        self._source = create_hikvision_source(hik_cfg)
+
+    def recognize_once(self) -> tuple[str, str | None, float | None]:
+        """Return `(internal_status, subject_ref, similarity_score)` from the latest IP frame."""
+        captured = self._source.read_frame()
+        if captured is None:
+            return "no_face", None, None
+        frame = captured.image_bgr
+        det = detect_faces(frame, self._detector, max_pixels=self._preproc.limits.max_pixels)
+        if det.status == DetectionStatus.NO_FACE or not det.faces:
+            return "no_face", None, None
+        # Closest face by largest bounding-box area (w * h)
+        face = max(det.faces, key=lambda f: float(f.box[2]) * float(f.box[3]))
+        q_rep = assess_quality(frame, face, self._preproc.quality)
+        if not q_rep.passed:
+            return "uncertain", None, None
+        try:
+            aligned = align_face(
+                frame, face.landmarks, self._preproc.template, crop_size=self._preproc.crop_size
+            )
+            emb = self._embedder.embed(aligned.image)
+            res = self._matcher.match_embedding(emb)
+        except (AlignmentError, EmbeddingError):
+            return "uncertain", None, None
+        subject_ref = res.face_template_id or res.user_code if res.recognition_status == "matched" else None
+        return res.recognition_status, subject_ref, res.similarity_score
+
+    def close(self) -> None:
+        self._source.close()
+
+
+def _submit_work_observation(
     client: SentryBackendV1Client,
     item: FaceWorkItem,
     *,
+    internal_status: str,
+    subject_ref: str | None,
+    score: float | None,
     model_id: str,
     model_version: str,
 ) -> None:
     payload = build_r4_face_observation(
         work_item=item,
         source_id=client.producer_id,
-        match_status="NO_MATCH",
+        match_status=internal_status,
         model_id=model_id,
         model_version=model_version,
-        subject_ref=None,
-        score=None,
+        subject_ref=subject_ref,
+        score=score,
         mock_mode=client.mock_mode,
     )
     resp = client.submit_face_observation(payload)
@@ -115,9 +201,11 @@ def _handle_enrollment_mock(client: SentryBackendV1Client, task: EnrollmentTask)
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="SENTRY Face Service worker (Backend Contract 1.1.0).")
+    p = argparse.ArgumentParser(description="SENTRY Face Service worker (Backend Contract 1.1.0 + Hikvision IP Cam).")
     p.add_argument("--base-url", default=None, help="Backend base URL (default: BACKEND_BASE_URL or http://127.0.0.1:8765)")
     p.add_argument("--producer-id", default=None, help="Device producer_id (default: PRODUCER_ID or demo-face-cam-01)")
+    p.add_argument("--camera-mode", choices=["auto", "ip_camera", "synthetic"], default="auto", help="Frame source mode")
+    p.add_argument("--config", default=str(DEFAULT_CONFIG), help="Entry config YAML path")
     p.add_argument("--model-id", default="yolov11n-face-arcface", help="Model ID reported in R4FaceObservation")
     p.add_argument("--model-version", default="buffalo_l-w600k_r50-1", help="Model version (<= 40 chars)")
     p.add_argument("--heartbeat-interval", type=float, default=60.0, help="Seconds between heartbeats (default: 60)")
@@ -139,13 +227,25 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
+    live_pipeline: _LiveIpCameraPipeline | None = None
+    hik_cfg = HikvisionConfig.from_env()
+    if args.camera_mode == "ip_camera":
+        live_pipeline = _LiveIpCameraPipeline(Path(args.config), hik_cfg)
+        print(f"Camera source: Hikvision {hik_cfg.transport.upper()} ({hik_cfg.redacted_url})", flush=True)
+    elif args.camera_mode == "auto" and hik_cfg.is_configured:
+        try:
+            live_pipeline = _LiveIpCameraPipeline(Path(args.config), hik_cfg)
+            print(f"Camera source: Hikvision {hik_cfg.transport.upper()} ({hik_cfg.redacted_url})", flush=True)
+        except Exception as exc:
+            print(f"WARN: Hikvision live pipeline unavailable ({exc}); falling back to synthetic mode.", file=sys.stderr, flush=True)
+
     client = SentryBackendV1Client(
         base_url=base_url,
         device_key=device_key,
         producer_id=producer_id,
         mock_mode=True,
     )
-    print(f"Starting SENTRY Face Worker ({client})", flush=True)
+    print(f"Starting SENTRY Face Worker ({client}, live_camera={live_pipeline is not None})", flush=True)
 
     seen_attempts: set[str] = set()
     last_hb = 0.0
@@ -176,8 +276,22 @@ def main(argv: list[str] | None = None) -> int:
             for item in work_items:
                 if item.attempt_id in seen_attempts:
                     continue
-                _handle_work_item_synthetic(
-                    client, item, model_id=args.model_id, model_version=args.model_version
+                if live_pipeline is not None:
+                    try:
+                        st, subj, sc = live_pipeline.recognize_once()
+                    except (CameraDisconnectedError, CaptureError) as exc:
+                        print(f"[camera] frame capture failed: {exc}", file=sys.stderr, flush=True)
+                        st, subj, sc = "no_face", None, None
+                else:
+                    st, subj, sc = "no_face", None, None
+                _submit_work_observation(
+                    client,
+                    item,
+                    internal_status=st,
+                    subject_ref=subj,
+                    score=sc,
+                    model_id=args.model_id,
+                    model_version=args.model_version,
                 )
                 seen_attempts.add(item.attempt_id)
 
@@ -198,6 +312,9 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("\nWorker stopped cleanly.", flush=True)
         return 0
+    finally:
+        if live_pipeline is not None:
+            live_pipeline.close()
 
 
 if __name__ == "__main__":
