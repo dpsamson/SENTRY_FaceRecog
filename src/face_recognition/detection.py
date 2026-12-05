@@ -218,6 +218,58 @@ def _box_fallback_landmarks(x: float, y: float, w: float, h: float) -> np.ndarra
     )
 
 
+class InsightFace2D106LandmarkRefiner:
+    """InsightFace `2d106det.onnx` 5-point facial landmark localizer (CPU onnxruntime).
+
+    Predicts 106 2D landmarks inside a detected face box and extracts the 5 ArcFace
+    reference points (left eye, right eye, nose tip, left mouth, right mouth) without
+    requiring YuNet.
+    """
+
+    _FIVE_PT_INDICES = (38, 88, 86, 52, 61)
+
+    def __init__(self, model_path: str | Path):
+        path = Path(model_path)
+        if not path.is_file():
+            raise DetectorLoadError(f"Landmark model not found: {path.name}")
+        try:
+            import onnxruntime as ort
+        except ImportError as exc:
+            raise DetectorLoadError("onnxruntime is required to load 2d106det.onnx") from exc
+        try:
+            self._session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+        except Exception as exc:
+            raise DetectorLoadError("onnxruntime could not load 2d106det.onnx") from exc
+        self._input_name = self._session.get_inputs()[0].name
+        self._input_size = 192
+
+    def predict_5pt(self, image_bgr: np.ndarray, box: tuple[float, float, float, float]) -> np.ndarray | None:
+        x, y, w, h = box
+        side = max(w, h)
+        if side < 8.0:
+            return None
+        cx, cy = x + w / 2.0, y + h / 2.0
+        scale = float(self._input_size) / (side * 1.5)
+        half = self._input_size / 2.0
+        mat = np.array(
+            [[scale, 0.0, half - cx * scale], [0.0, scale, half - cy * scale]],
+            dtype=np.float32,
+        )
+        crop = cv2.warpAffine(image_bgr, mat, (self._input_size, self._input_size))
+        blob = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB).transpose(2, 0, 1)[None, ...].astype(np.float32)
+        out = self._session.run(None, {self._input_name: blob})
+        if not out:
+            return None
+        pts = np.asarray(out[0], dtype=np.float32).reshape(-1, 2)
+        if pts.shape[0] < 89:
+            return None
+        pts = (pts + 1.0) * half
+        inv_mat = cv2.invertAffineTransform(mat)
+        ones = np.ones((pts.shape[0], 1), dtype=np.float32)
+        pts_img = np.hstack([pts, ones]) @ inv_mat.T
+        return pts_img[list(self._FIVE_PT_INDICES)].astype(np.float32)
+
+
 class YoloV11FaceDetector:
     """YOLOv11-Face ONNX detector (CPU via onnxruntime).
 
@@ -267,21 +319,26 @@ class YoloV11FaceDetector:
     def _refine_landmarks(self, image_bgr: np.ndarray, box: tuple[float, float, float, float]) -> np.ndarray:
         x, y, w, h = box
         if self._landmark_refiner is not None:
-            img_h, img_w = image_bgr.shape[:2]
-            pad = 0.25
-            x0 = max(0, int(math.floor(x - pad * w)))
-            y0 = max(0, int(math.floor(y - pad * h)))
-            x1 = min(img_w, int(math.ceil(x + (1.0 + pad) * w)))
-            y1 = min(img_h, int(math.ceil(y + (1.0 + pad) * h)))
-            if x1 - x0 >= 16 and y1 - y0 >= 16:
-                crop = image_bgr[y0:y1, x0:x1]
-                refined = self._landmark_refiner.detect(crop)
-                if refined:
-                    best = max(refined, key=lambda f: f.score)
-                    lm = best.landmarks.astype(np.float32).copy()
-                    lm[:, 0] += float(x0)
-                    lm[:, 1] += float(y0)
-                    return lm
+            if hasattr(self._landmark_refiner, "predict_5pt"):
+                lm5 = self._landmark_refiner.predict_5pt(image_bgr, box)
+                if lm5 is not None:
+                    return lm5
+            else:
+                img_h, img_w = image_bgr.shape[:2]
+                pad = 0.25
+                x0 = max(0, int(math.floor(x - pad * w)))
+                y0 = max(0, int(math.floor(y - pad * h)))
+                x1 = min(img_w, int(math.ceil(x + (1.0 + pad) * w)))
+                y1 = min(img_h, int(math.ceil(y + (1.0 + pad) * h)))
+                if x1 - x0 >= 16 and y1 - y0 >= 16:
+                    crop = image_bgr[y0:y1, x0:x1]
+                    refined = self._landmark_refiner.detect(crop)
+                    if refined:
+                        best = max(refined, key=lambda f: f.score)
+                        lm = best.landmarks.astype(np.float32).copy()
+                        lm[:, 0] += float(x0)
+                        lm[:, 1] += float(y0)
+                        return lm
         return _box_fallback_landmarks(x, y, w, h)
 
     def detect(self, image_bgr: np.ndarray) -> Sequence[FaceDetection]:
@@ -397,11 +454,14 @@ def create_detector(config: Mapping[str, Any], weights_path: str | Path | None =
             top_k=int(d["top_k"]),
         )
     if kind == "yolov11":
-        refiner: FaceDetector | None = None
+        refiner: Any = None
         lm_env = str(d.get("landmark_refiner_env_var", "LANDMARK_MODEL_PATH"))
         lm_path = os.environ.get(lm_env, "").strip()
         if lm_path and Path(lm_path).is_file():
-            refiner = YuNetDetector(lm_path, score_threshold=0.5, nms_threshold=0.3, top_k=5)
+            if "2d106" in Path(lm_path).name.lower():
+                refiner = InsightFace2D106LandmarkRefiner(lm_path)
+            else:
+                refiner = YuNetDetector(lm_path, score_threshold=0.5, nms_threshold=0.3, top_k=5)
         return YoloV11FaceDetector(
             p,
             input_size=int(d.get("input_size", 640)),
