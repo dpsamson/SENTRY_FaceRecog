@@ -333,6 +333,8 @@ function App() {
   const prevMotionRef = useRef(null);
   const contTimerRef = useRef(null);
 
+  const defaultModeAppliedRef = useRef(false);
+
   const refreshStatus = useCallback(async () => {
     try {
       const st = await api("/api/status");
@@ -341,6 +343,11 @@ function App() {
       setRegMin(st.registration.min_samples);
       if (st.registration.max_samples) setRegMax(st.registration.max_samples);
       if (st.registration.min_per_pose) setMinPerPose(st.registration.min_per_pose);
+      if (!defaultModeAppliedRef.current && st.default_mode && st.default_mode !== "ip_camera") {
+        defaultModeAppliedRef.current = true;
+        setMode(st.default_mode);
+        setConsentRef(st.default_mode === "synthetic" ? "synthetic-fixture" : "consent-u001-2026");
+      }
     } catch (_) {}
   }, []);
 

@@ -352,6 +352,7 @@ class DemoRuntime:
                 ip_status = self._ip_cam_error
             return {
                 "synthetic_ready": True,
+                "default_mode": os.environ.get("DEMO_DEFAULT_MODE", "ip_camera").strip().lower() or "ip_camera",
                 "webcam_ready": self._webcam_ready,
                 "webcam_status": self._webcam_reason,
                 "ip_camera_configured": ip_configured,
