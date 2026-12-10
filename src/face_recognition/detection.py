@@ -440,6 +440,10 @@ def create_detector(config: Mapping[str, Any], weights_path: str | Path | None =
             "after the license review and record it."
         )
     p = Path(path)
+    if not p.is_absolute() and not p.is_file():
+        repo_candidate = Path(__file__).resolve().parents[2] / p
+        if repo_candidate.is_file():
+            p = repo_candidate
     if not p.is_file():
         raise DetectorLoadError(f"Detector weights not found: {p.name}")
     if _sha256_file(p).lower() != str(expected).lower():
@@ -457,11 +461,17 @@ def create_detector(config: Mapping[str, Any], weights_path: str | Path | None =
         refiner: Any = None
         lm_env = str(d.get("landmark_refiner_env_var", "LANDMARK_MODEL_PATH"))
         lm_path = os.environ.get(lm_env, "").strip()
-        if lm_path and Path(lm_path).is_file():
-            if "2d106" in Path(lm_path).name.lower():
-                refiner = InsightFace2D106LandmarkRefiner(lm_path)
-            else:
-                refiner = YuNetDetector(lm_path, score_threshold=0.5, nms_threshold=0.3, top_k=5)
+        if lm_path:
+            lm_p = Path(lm_path)
+            if not lm_p.is_absolute() and not lm_p.is_file():
+                repo_lm = Path(__file__).resolve().parents[2] / lm_p
+                if repo_lm.is_file():
+                    lm_p = repo_lm
+            if lm_p.is_file():
+                if "2d106" in lm_p.name.lower():
+                    refiner = InsightFace2D106LandmarkRefiner(lm_p)
+                else:
+                    refiner = YuNetDetector(lm_p, score_threshold=0.5, nms_threshold=0.3, top_k=5)
         return YoloV11FaceDetector(
             p,
             input_size=int(d.get("input_size", 640)),

@@ -126,7 +126,12 @@ def create_embedder(config: dict, model_path: str | Path | None = None) -> ArcFa
             raise ModelLoadError(f"{section}.{key} is not set in config")
     path = model_path or os.environ.get("MODEL_PATH")
     if not path:
-        raise ModelLoadError("MODEL_PATH environment variable is not set (point it at the .onnx file outside the repo)")
+        raise ModelLoadError("MODEL_PATH environment variable is not set (point it at the .onnx file)")
+    resolved_path = Path(path)
+    if not resolved_path.is_absolute() and not resolved_path.is_file():
+        repo_candidate = Path(__file__).resolve().parents[2] / resolved_path
+        if repo_candidate.is_file():
+            resolved_path = repo_candidate
     spec = EmbeddingSpec(
         model_version=m["model_version"],
         dim=int(m["embedding_dim"]),
@@ -134,6 +139,6 @@ def create_embedder(config: dict, model_path: str | Path | None = None) -> ArcFa
         metric=m.get("metric", "cosine_similarity"),
     )
     return ArcFaceOnnxEmbedder.from_model_file(
-        path, m.get("sha256"), spec,
+        resolved_path, m.get("sha256"), spec,
         input_size=int(p["crop_size"]), mean=float(p["mean"]), std=float(p["std"]),
     )
