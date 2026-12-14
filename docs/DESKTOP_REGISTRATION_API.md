@@ -1,6 +1,8 @@
 # SENTRY Face Registration API — Handoff for Flutter Desktop Team
 
-This API lets the **Flutter Desktop App** (running on the ICT office laptop with its local webcam) send captured registration frames directly to the **Face Recognition Service** over LAN/Wi-Fi (or Tailscale / Cloudflare Tunnel), while keeping raw face images strictly off the SENTRY Backend.
+This API lets the **Flutter Desktop App** (using whichever local/USB camera is available on the registration workstation) send live captured registration frames directly to the **Face Recognition Service** over LAN/Wi-Fi (or Tailscale / Cloudflare Tunnel), while keeping raw face images strictly off the SENTRY Backend.
+
+> **UI Scope Note:** Registration is **live camera only** (no Synthetic testing mode, and no exclusive IP Camera mode). The Desktop App should simply enumerate the cameras currently available on the device and let the operator select one from a dropdown.
 
 ---
 
@@ -8,7 +10,7 @@ This API lets the **Flutter Desktop App** (running on the ICT office laptop with
 
 ```mermaid
 sequenceDiagram
-    participant Desk as Flutter Desktop App (ICT Webcam)
+    participant Desk as Flutter Desktop App (Selected Local Camera)
     participant Back as SENTRY Backend (Contract 1.1.0)
     participant Face as Face Service Registration API (:8767)
 
@@ -18,7 +20,7 @@ sequenceDiagram
     Face->>Back: POST /api/v1/face-service/enrollments/{id}/result {status: "processing"}
     Back-->>Face: 200 OK (fail-closed if Backend offline!)
     Face-->>Desk: registration_id + required 7 angles (5+ frames each)
-    loop While capturing from ICT webcam
+    loop While capturing from selected camera
         Desk->>Face: 3. POST /api/v1/registration/frame {registration_id, image_base64}
         Face-->>Desk: {accepted, pose_bin, pose_bin_counts, lighting, face_box, ready_to_finalize}
     end

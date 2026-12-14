@@ -8,8 +8,12 @@ This guide explains the **user experience, capture mechanics, live visual feedba
 
 ## 1. High-Level Flow & System Boundaries
 
-* **Camera used:** The **ICT office laptop/workstation's local webcam** (not the gate's Hikvision IP camera).
-* **Direct media path:** Webcam frames are sent **directly** from the Frontend App to the **Face Service Registration API** (`:8767`) over LAN/Wi-Fi (or Tailscale / Cloudflare Tunnel).
+* **Live Camera Only (No Synthetic Mode):** The frontend registration screen is strictly for **real live camera registration** — do **not** include any Synthetic Demo mode, synthetic pose simulator, or `synthetic-fixture` testing controls in the frontend UI.
+* **Dynamic Camera Selector (No Exclusive IP Camera Mode):** Do **not** build a separate "IP Camera" mode or toggle. Instead, enumerate only the **cameras currently available on the workstation** (built-in webcam, external USB webcam, etc.) and show a single **Camera Selector dropdown** so the operator can pick from whatever cameras are detected:
+  * If **1 camera** is detected → select it automatically.
+  * If **2+ cameras** are detected → let the operator switch cleanly between them before or during capture.
+  * If **0 cameras** are detected → show a clear *"No camera available"* state and disable Start.
+* **Direct media path:** Captured frames are sent **directly** from the Frontend App to the **Face Service Registration API** (`:8767`) over LAN/Wi-Fi (or Tailscale / Cloudflare Tunnel).
 * **Zero biometrics on SENTRY Backend:** Raw images and embeddings are **never** sent to or stored by the SENTRY Backend — raw frames are discarded from RAM immediately after embedding.
 * **Backend as the "Go Sign" (Fail-Closed):**
   1. Frontend asks SENTRY Backend to start an enrollment → receives `enrollment_id` (UUID) + `consent_ref`.
@@ -23,7 +27,8 @@ This guide explains the **user experience, capture mechanics, live visual feedba
 
 Keep the UI progressive — only show the primary action for the current step so operators aren't overwhelmed.
 
-### Step 1 — Profile, Consent & Start
+### Step 1 — Camera Selection, Profile & Consent
+* **Camera Selector:** Automatically list all cameras available on the device (built-in or connected USB cameras) in a single dropdown — no separate IP Camera or Synthetic mode toggles.
 * **Inputs:** `enrollment_id` (from Backend), `user_code` (format `U001`–`U99999999`), `consent_ref`, `operator_ref`.
 * **Action:** Call `POST /api/v1/registration/start`.
 * **What happens:** Face Service notifies SENTRY Backend (`status: "processing"`), opens a 120-second in-memory capture session, and returns the exact capture targets (`min_samples`, `max_samples`, `min_per_pose`, `max_per_pose`, `required_pose_bins`).
