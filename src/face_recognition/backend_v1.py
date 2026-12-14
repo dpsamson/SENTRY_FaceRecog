@@ -29,7 +29,8 @@ from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 from uuid import UUID, uuid4
 
-CONTRACT_VERSION = "1.1.0"
+CONTRACT_VERSION = "1.2.1"
+MOCK_MATCH_SCORE = 0.99
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,80}$")
 _MODEL_VERSION_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,40}$")
@@ -203,20 +204,32 @@ def validate_r4_face_observation(payload: Mapping[str, Any], *, mock_mode: bool 
     _need(isinstance(mv, str) and bool(_MODEL_VERSION_RE.match(mv)), "model_version must match ^[A-Za-z0-9_.:-]{1,40}$")
 
     attempt_id = payload.get("attempt_id")
-    if attempt_id is not None:
-        _need(_is_uuid(attempt_id), "attempt_id must be a UUID or null")
+    _need(_is_uuid(attempt_id), "attempt_id must be a valid UUID from the work item")
 
+    match_status = payload["match_status"]
     subject_ref = payload.get("subject_ref")
-    if subject_ref is not None:
-        _need(isinstance(subject_ref, str) and bool(_ID_RE.match(subject_ref)), "subject_ref invalid")
-
     score = payload.get("score")
-    if score is not None:
-        _need(not mock_mode, "score must be null in mock_mode (README_face.md)")
+
+    if match_status == "MATCH":
         _need(
-            isinstance(score, (int, float)) and not isinstance(score, bool) and math.isfinite(score),
-            "score must be a finite number or null",
+            isinstance(subject_ref, str) and bool(_ID_RE.match(subject_ref)),
+            "MATCH requires a valid subject_ref (the enrollment template_id)",
         )
+        if mock_mode:
+            _need(
+                subject_ref.startswith("mock-"),
+                "In mock_mode, MATCH subject_ref must be the 'mock-...' template_id from enrollment",
+            )
+        _need(
+            isinstance(score, (int, float))
+            and not isinstance(score, bool)
+            and math.isfinite(score)
+            and -1.0 <= float(score) <= 1.0,
+            "MATCH requires a finite numeric score in [-1, 1] (e.g. 0.99 placeholder in mock_mode)",
+        )
+    else:
+        _need(subject_ref is None, f"{match_status} must have subject_ref=null")
+        _need(score is None, f"{match_status} must have score=null")
 
     trig = payload["trigger"]
     _need(isinstance(trig, Mapping) and set(trig.keys()) == {"source_id", "event_id"}, "trigger must have exact keys source_id and event_id")
@@ -241,6 +254,12 @@ def build_r4_face_observation(
 ) -> dict[str, Any]:
     """Build and validate an `R4FaceObservation` for `POST /api/v1/lanes/events`."""
     wire_status = match_status if match_status in _MATCH_STATUSES else map_recognition_status_to_r4(match_status)
+    if wire_status == "MATCH":
+        wire_subject = subject_ref
+        wire_score: float | None = MOCK_MATCH_SCORE if mock_mode else score
+    else:
+        wire_subject = None
+        wire_score = None
     payload: dict[str, Any] = {
         "schema_version": schema_version,
         "kind": "face",
@@ -252,8 +271,8 @@ def build_r4_face_observation(
         "lane_id": work_item.lane_id,
         "direction": work_item.direction,
         "match_status": wire_status,
-        "subject_ref": subject_ref if wire_status == "MATCH" else None,
-        "score": None if mock_mode else score,
+        "subject_ref": wire_subject,
+        "score": wire_score,
         "score_type": score_type,
         "model_id": model_id,
         "model_version": model_version[:40],

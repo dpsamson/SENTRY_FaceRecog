@@ -498,8 +498,8 @@ class RegistrationApiRuntime:
                     "enrollment_id": enrollment_id,
                 }
 
-            receipt = svc.activate(session)
-            tid = f"mock-{uuid4().hex[:12]}" if self._mock_mode else str(receipt.face_template_id or f"tmpl-{uuid4().hex[:12]}")
+            tid = f"mock-{uuid4().hex[:12]}" if self._mock_mode else f"tmpl-{uuid4().hex[:12]}"
+            receipt = svc.activate(session, face_template_id=tid)
             tver = str(receipt.template_version)
             # Fail-closed: report completion to SENTRY Backend (the Desktop App's "go sign").
             backend_ack = self._report_backend(

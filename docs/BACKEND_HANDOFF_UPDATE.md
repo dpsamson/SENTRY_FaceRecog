@@ -59,8 +59,14 @@ Implemented in `src/face_recognition/backend_v1.py` and wired into a runnable po
 
 ---
 
-## 5. Two Quick Clarifications Requested from Backend Team
+## 5. Resolved Clarifications (Contract 1.2.1 — Updated 2026-12-14)
 
-1. **`score` in mock mode:** `README_face.md` notes that *"no image, embedding, vector or score is ever sent"*, while `openapi.yaml` defines `R4FaceObservation.score` as `number | null` with required `score_type: "cosine_similarity"`. We currently send `"score": null` and `"score_type": "cosine_similarity"` in mock mode — please confirm this matches backend expectations.
-2. **`subject_ref` identifier on `MATCH`:** Please confirm whether `subject_ref` on `POST /api/v1/lanes/events` should carry the `mock-...` `template_id` returned in enrollment completion, the user UUID, or `user_code`.
-3. **WebSocket `/api/v1/ws/device` (`sentry.live.v1`):** We currently use the documented `GET /api/v1/face-service/work` 2-second polling fallback; let us know if you want us to add the live WebSocket listener next once HTTP smoke tests pass.
+All 3 clarifications from the Backend team have been implemented in `backend_v1.py`, `registration_api.py`, and `scripts/run_backend_worker.py`:
+
+1. **`score` on `POST /api/v1/lanes/events`:**
+   * **`MATCH`:** Always carries a numeric `score` in `[-1.0, 1.0]` (`0.99` placeholder in mock mode, with `score_type: "cosine_similarity"`) plus `attempt_id` from the work item.
+   * **`NO_MATCH` / `MULTIPLE`:** Sends `score: null` and `subject_ref: null`.
+2. **`subject_ref` on `MATCH`:**
+   * Always sends the exact enrollment `template_id` (`mock-...` in mock mode) persisted during enrollment activation — never `user_id` or `user_code`.
+3. **Polling (`GET /api/v1/face-service/work` & `/enrollments`):**
+   * Confirmed 2-second polling (`poll_after_seconds`) is fully supported; WebSocket `/api/v1/ws/device` is optional and skipped for now.

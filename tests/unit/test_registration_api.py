@@ -225,6 +225,7 @@ def test_registration_api_auth_fail_closed_and_full_lifecycle(tmp_path):
         )
         assert code == 200 and ver["data"]["verified"] is True
         assert ver["data"]["template_id"].startswith("mock-")
+        assert rt._store.active_for_user("U001").template_id == ver["data"]["template_id"]
         assert b_state["results"][-1]["status"] == "completed"
         assert b_state["results"][-1]["template_id"] == ver["data"]["template_id"]
         assert b_state["results"][-1]["template_version"] == "1"

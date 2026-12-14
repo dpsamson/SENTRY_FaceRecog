@@ -116,8 +116,12 @@ class _LiveIpCameraPipeline:
             res = self._matcher.match_embedding(emb)
         except (AlignmentError, EmbeddingError):
             return "uncertain", None, None
-        subject_ref = res.face_template_id or res.user_code if res.recognition_status == "matched" else None
-        return res.recognition_status, subject_ref, res.similarity_score
+        # Contract 1.2.1: MATCH must carry the exact enrollment template_id (never user_id or user_code).
+        if res.recognition_status == "matched" and res.face_template_id:
+            return "matched", res.face_template_id, res.similarity_score
+        if res.recognition_status == "matched":
+            return "uncertain", None, None
+        return res.recognition_status, None, res.similarity_score
 
     def close(self) -> None:
         self._source.close()

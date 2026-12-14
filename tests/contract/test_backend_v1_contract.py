@@ -65,29 +65,53 @@ def test_r4_face_observation_mock_mode_and_additional_properties():
         model_id="yolov11n-face-arcface",
         model_version="buffalo_l-w600k_r50-1",
         subject_ref="mock-tmpl-001",
-        score=0.81,  # stripped to None in mock_mode=True
+        score=0.81,  # replaced by 0.99 placeholder in mock_mode=True (Contract 1.2.1)
         mock_mode=True,
     )
     assert obs["kind"] == "face"
     assert obs["match_status"] == "MATCH"
     assert obs["subject_ref"] == "mock-tmpl-001"
-    assert obs["score"] is None
+    assert obs["score"] == 0.99
     assert obs["score_type"] == "cosine_similarity"
+    assert obs["attempt_id"] == SAMPLE_WORK.attempt_id
     assert obs["trigger"] == {
         "source_id": "p5-lpr-f2ace23b72",
         "event_id": "46b6deb1-ca4a-4d13-a522-9a56f577b510",
     }
 
     # Unknown property must fail validation (additionalProperties: false)
-    bad = dict(obs, extra_field="forbidden")
     with pytest.raises(ContractV1Error):
-        validate_r4_face_observation(bad)
+        validate_r4_face_observation(dict(obs, extra_field="forbidden"))
 
-    # Non-null score rejected in mock_mode
+    # MATCH with score=None or out-of-range score must fail (Contract 1.2.1)
     with pytest.raises(ContractV1Error):
-        validate_r4_face_observation(dict(obs, score=0.81), mock_mode=True)
+        validate_r4_face_observation(dict(obs, score=None), mock_mode=True)
+    with pytest.raises(ContractV1Error):
+        validate_r4_face_observation(dict(obs, score=1.5), mock_mode=True)
 
-    # Allowed when mock_mode=False
+    # MATCH with user_code instead of mock-... template_id must fail in mock_mode
+    with pytest.raises(ContractV1Error):
+        validate_r4_face_observation(dict(obs, subject_ref="U001"), mock_mode=True)
+
+    # Missing attempt_id must fail (refused by backend)
+    with pytest.raises(ContractV1Error):
+        validate_r4_face_observation(dict(obs, attempt_id=None), mock_mode=True)
+
+    # NO_MATCH and MULTIPLE must carry score=None and subject_ref=None
+    no_match = build_r4_face_observation(
+        work_item=SAMPLE_WORK,
+        source_id="demo-face-cam-01",
+        match_status="unknown",
+        model_id="yolov11n-face-arcface",
+        model_version="buffalo_l-w600k_r50-1",
+        mock_mode=True,
+    )
+    assert no_match["match_status"] == "NO_MATCH"
+    assert no_match["score"] is None and no_match["subject_ref"] is None
+    with pytest.raises(ContractV1Error):
+        validate_r4_face_observation(dict(no_match, score=0.12), mock_mode=True)
+
+    # Real mode accepts real cosine score in [-1, 1]
     validate_r4_face_observation(dict(obs, score=0.81), mock_mode=False)
 
 
@@ -299,7 +323,7 @@ def test_http_client_all_five_routes_and_error_handling():
         # 1. Heartbeat (monotonic sequence_number + same boot_id)
         hb1 = client.send_heartbeat(status="online", model_version="buffalo_l-w600k_r50-1")
         hb2 = client.send_heartbeat(status="online")
-        assert hb1.ok and hb1.status_code == 202 and hb1.contract_version == "1.1.0"
+        assert hb1.ok and hb1.status_code == 202 and hb1.contract_version == "1.2.1"
         assert hb2.ok and state["received"][0][1]["data"]["sequence_number"] == 1
         assert state["received"][1][1]["data"]["sequence_number"] == 2
         assert state["received"][0][1]["data"]["boot_id"] == state["received"][1][1]["data"]["boot_id"]
