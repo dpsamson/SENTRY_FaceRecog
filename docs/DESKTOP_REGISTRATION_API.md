@@ -50,19 +50,20 @@ sequenceDiagram
 
 ---
 
-## 3. Endpoints (6)
+## 3. Endpoints (7)
 
 ### 1. `GET /api/v1/registration/health`
-Check readiness and retrieve current pose requirements (`min_samples: 35`, `min_per_pose: 5`, `max_per_pose: 10`, 7 angles).
+Check readiness and retrieve current pose requirements (`min_samples: 35`, `min_per_pose: 5`, `max_per_pose: 10`, 7 angles for live capture; `min_samples: 7`, `min_per_pose: 1` for photo upload).
 
 ### 2. `POST /api/v1/registration/start`
-Request:
+Request (`capture_mode` is optional: `"live"` default for webcam capture, or `"photo_upload"` when the admin uploads multi-angle photos):
 ```json
 {
   "enrollment_id": "aaadb432-3869-41af-99c9-be2b398a11eb",
   "user_code": "U001",
   "consent_ref": "consent-u001-2026",
-  "operator_ref": "ict-admin-01"
+  "operator_ref": "ict-admin-01",
+  "capture_mode": "live"
 }
 ```
 Response (`200`):
@@ -121,6 +122,16 @@ Response (`200`):
 }
 ```
 * **Lighting UI hint:** `lighting.status` is `"good"` (green), `"low_light"` (amber warning), or `"too_dark"` / `"too_bright"` (red).
+
+### 3B. `POST /api/v1/registration/upload_photos` *(Batch Multi-Angle Photo Upload)*
+When `capture_mode` is `"photo_upload"`, the admin can upload a batch of multi-angle photos (at least **1 photo per required angle** across the 7 angles) in a single request instead of sending frames one-by-one:
+```json
+{
+  "registration_id": "8f3a...",
+  "images_base64": ["/9j/4AAQ...", "/9j/4AAQ...", "..."]
+}
+```
+Response (`200`) returns per-photo acceptance/angle/lighting results plus overall `pose_bin_counts`, `missing_pose_bins`, and `ready_to_finalize`. All quality gates, outlier filtering, duplicate checks, and AES-256-GCM encryption still apply identically.
 
 ### 4. `POST /api/v1/registration/finalize`
 Call once `ready_to_finalize` is `true` (all 7 angles have ≥ 5 frames). Runs outlier filtering & duplicate checks; if rejected, automatically reports `rejected` to SENTRY Backend.

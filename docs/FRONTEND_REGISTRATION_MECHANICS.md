@@ -8,7 +8,7 @@ This guide explains the **user experience, capture mechanics, live visual feedba
 
 ## 1. High-Level Flow & System Boundaries
 
-* **Live Camera Only (No Synthetic Mode):** The frontend registration screen is strictly for **real live camera registration** — do **not** include any Synthetic Demo mode, synthetic pose simulator, or `synthetic-fixture` testing controls in the frontend UI.
+* **Live Camera + Admin Multi-Angle Photo Upload (No Synthetic Mode):** The frontend registration screen supports **two real capture methods** — **Live Camera** (recommended) and **Admin Photo Upload** (uploading pre-taken multi-angle photos of the user). Do **not** include any Synthetic Demo mode, synthetic pose simulator, or `synthetic-fixture` testing controls in the frontend UI.
 * **Dynamic Camera Selector (No Exclusive IP Camera Mode):** Do **not** build a separate "IP Camera" mode or toggle. Instead, enumerate only the **cameras currently available on the workstation** (built-in webcam, external USB webcam, etc.) and show a single **Camera Selector dropdown** so the operator can pick from whatever cameras are detected:
   * If **1 camera** is detected → select it automatically.
   * If **2+ cameras** are detected → let the operator switch cleanly between them before or during capture.
@@ -44,9 +44,9 @@ Keep the UI progressive — only show the primary action for the current step so
   7. `down` — Tilt chin slightly down
 * **No Forced Order:** Users do **not** have to follow a rigid sequence. They can move their head naturally in any order, and every valid frame is automatically classified into its matching angle bin.
 * **Per-Angle Quotas:**
-  * **Minimum:** **5 frames per angle** (`7 × 5 = 35` minimum total frames).
-  * **Maximum:** **10 frames per angle** (`7 × 10 = 70` maximum total frames) — prevents one angle (like `frontal`) from hogging all slots.
-  * **UI Checklist Behavior:** Display 7 angle chips showing `count / 5+`. Turn a chip **green (`✓ count`)** as soon as it reaches `5+` frames. Gently list only the remaining angles still under 5 frames in the prompt banner.
+  * **Live Camera (`capture_mode: "live"`):** **5 min** to **10 max** frames per angle (`35` min – `70` max total) at ~24 fps auto-capture.
+  * **Admin Photo Upload (`capture_mode: "photo_upload"`):** **1+ photo** per required angle (`7` min total across all 7 angles, no frame-spacing delay). Upload either one-by-one via `/frame` or as a batch via `POST /api/v1/registration/upload_photos` — the response flags any rejected photo (e.g. blurry, too dark, missing angle) so the admin can replace just that angle.
+  * **UI Checklist Behavior:** Display the 7 angle chips showing `count / min_per_pose+` (`5+` in live mode, `1+` in photo-upload mode). Turn a chip **green (`✓ count`)** as soon as it meets its minimum. Gently list only the remaining missing angles in the prompt banner.
 * **Hands-Free 24 fps Auto-Capture:**
   * Capture webcam frames at ~24 fps (every `~42 ms`) as JPEG (`quality ~0.85`) and POST to `/api/v1/registration/frame`.
   * **Important concurrency rule:** Serialize requests (keep a `busy` flag so the next frame is only sent after the previous response returns) — never flood parallel HTTP calls.

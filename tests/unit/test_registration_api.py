@@ -235,3 +235,99 @@ def test_registration_api_auth_fail_closed_and_full_lifecycle(tmp_path):
         b_srv.shutdown()
         b_srv.server_close()
         b_thr.join(timeout=2)
+
+
+def test_registration_api_photo_upload_mode_batch(tmp_path):
+    enroll_id = str(uuid4())
+    dev_key = "dev-key-secret"
+    api_key = "desktop-api-secret"
+    b_srv, b_thr, b_state = _start_backend_stub(dev_key, enroll_id)
+    backend = SentryBackendV1Client(
+        base_url=f"http://127.0.0.1:{b_srv.server_address[1]}",
+        device_key=dev_key,
+        producer_id="demo-face-cam-01",
+        mock_mode=True,
+    )
+
+    poses = ["frontal", "slight_left", "far_left", "slight_right", "far_right", "up", "down"]
+    doubled = [p for p in poses for _ in range(2)] + ["frontal", "frontal"]
+
+    class _SeqDet:
+        def __init__(self):
+            self._idx = 0
+
+        def detect(self, image_bgr):
+            p = doubled[min(self._idx, len(doubled) - 1)]
+            self._idx += 1
+            return (_synthetic_det_for_pose(p),)
+
+    class _SeqEmb:
+        def __init__(self):
+            self._base = FakeEmbedder(preprocessing_version="arcface-112-1")
+            self._n = 0
+
+        @property
+        def spec(self):
+            return self._base.spec
+
+        def embed(self, aligned_bgr):
+            self._n += 1
+            return self._base.synthetic_embedding("U002", sample=200 + self._n, noise=0.22)
+
+        def embed_batch(self, aligned_bgrs):
+            return [self.embed(x) for x in aligned_bgrs]
+
+    rt = RegistrationApiRuntime(
+        backend_client=backend,
+        api_key=api_key,
+        store_dir=tmp_path / "reg_upload_store",
+        detector=_SeqDet(),
+        embedder=_SeqEmb(),
+        mock_mode=True,
+    )
+    api_srv = create_registration_api_server("127.0.0.1", 0, runtime=rt)
+    api_thr = threading.Thread(target=api_srv.serve_forever, daemon=True)
+    api_thr.start()
+    base = f"http://127.0.0.1:{api_srv.server_address[1]}"
+
+    try:
+        code, started = _http_call(
+            f"{base}/api/v1/registration/start",
+            key=api_key,
+            payload={
+                "enrollment_id": enroll_id,
+                "user_code": "U002",
+                "consent_ref": "consent-u002",
+                "capture_mode": "photo_upload",
+            },
+        )
+        assert code == 200 and started["data"]["capture_mode"] == "photo_upload"
+        assert started["data"]["min_per_pose"] == 1 and started["data"]["min_samples"] == 7
+        rid = started["data"]["registration_id"]
+
+        # Upload all 7 multi-angle photos in 1 batch request
+        code, up = _http_call(
+            f"{base}/api/v1/registration/upload_photos",
+            key=api_key,
+            payload={"registration_id": rid, "images_base64": [_jpeg_b64(seed=30 + i) for i in range(7)]},
+        )
+        assert code == 200 and up["data"]["accepted_in_batch"] == 7
+        assert up["data"]["ready_to_finalize"] is True
+
+        code, fin = _http_call(f"{base}/api/v1/registration/finalize", key=api_key, payload={"registration_id": rid})
+        assert code == 200 and fin["data"]["status"] == "ready_for_verification"
+
+        code, ver = _http_call(
+            f"{base}/api/v1/registration/verify",
+            key=api_key,
+            payload={"registration_id": rid, "probe_images_base64": [_jpeg_b64(95), _jpeg_b64(96)]},
+        )
+        assert code == 200 and ver["data"]["verified"] is True
+        assert b_state["results"][-1]["status"] == "completed"
+    finally:
+        api_srv.shutdown()
+        api_srv.server_close()
+        api_thr.join(timeout=2)
+        b_srv.shutdown()
+        b_srv.server_close()
+        b_thr.join(timeout=2)

@@ -17,6 +17,7 @@ Flow:
 from __future__ import annotations
 
 import base64
+from dataclasses import replace
 from datetime import datetime, timezone
 import hmac
 from http import HTTPStatus
@@ -290,12 +291,28 @@ class RegistrationApiRuntime:
         user_code: str,
         consent_ref: str,
         operator_ref: str = "desktop-admin",
+        capture_mode: str = "live",
     ) -> dict[str, Any]:
         if not _is_uuid(enrollment_id):
             raise RegistrationError("enrollment_id must be a valid UUID issued by SENTRY Backend")
+        mode_norm = (capture_mode or "live").strip().lower()
+        if mode_norm not in ("live", "photo_upload"):
+            raise RegistrationError("capture_mode must be 'live' or 'photo_upload'")
         with self._lock:
             # Fail-closed: confirm with SENTRY Backend BEFORE opening a local biometric session.
             backend_ack = self._report_backend(enrollment_id, status="processing")
+
+            session_cfg = self._reg_cfg
+            if mode_norm == "photo_upload":
+                # Photo upload allows >= 1 photo per required angle (7 min) with zero frame-spacing delay.
+                min_angles = max(1, len(self._reg_cfg.required_pose_bins))
+                session_cfg = replace(
+                    self._reg_cfg,
+                    min_samples=min_angles,
+                    target_samples=max(min_angles, min(14, self._reg_cfg.max_samples)),
+                    min_samples_per_pose_bin=1,
+                    min_frame_spacing_seconds=0.0,
+                )
 
             now = datetime.now(timezone.utc)
             clock_box = [now]
@@ -305,7 +322,7 @@ class RegistrationApiRuntime:
                 preprocessing=self._preproc,
                 template_store=self._store,
                 consent_registry=self._consent,
-                config=self._reg_cfg,
+                config=session_cfg,
                 clock=lambda: clock_box[0],
                 mode="webcam",
                 demo_mode=self._mock_mode,
@@ -314,6 +331,8 @@ class RegistrationApiRuntime:
             session = svc.start_session(user_code.strip(), consent_ref.strip(), operator_ref.strip())
             self._sessions[session.registration_id] = {
                 "enrollment_id": enrollment_id,
+                "capture_mode": mode_norm,
+                "config": session_cfg,
                 "service": svc,
                 "session": session,
                 "clock_box": clock_box,
@@ -322,13 +341,14 @@ class RegistrationApiRuntime:
                 "registration_id": session.registration_id,
                 "enrollment_id": enrollment_id,
                 "user_code": session.user_code,
+                "capture_mode": mode_norm,
                 "state": session.state,
-                "min_samples": self._reg_cfg.min_samples,
-                "target_samples": self._reg_cfg.target_samples,
-                "max_samples": self._reg_cfg.max_samples,
-                "min_per_pose": self._reg_cfg.min_samples_per_pose_bin,
-                "max_per_pose": self._reg_cfg.max_samples_per_pose_bin,
-                "required_pose_bins": list(self._reg_cfg.required_pose_bins),
+                "min_samples": session_cfg.min_samples,
+                "target_samples": session_cfg.target_samples,
+                "max_samples": session_cfg.max_samples,
+                "min_per_pose": session_cfg.min_samples_per_pose_bin,
+                "max_per_pose": session_cfg.max_samples_per_pose_bin,
+                "required_pose_bins": list(session_cfg.required_pose_bins),
                 "backend": backend_ack,
             }
 
@@ -367,22 +387,23 @@ class RegistrationApiRuntime:
                 lighting = _classify_lighting(q_tmp.metrics, self._preproc)
 
             res = svc.submit_frame(session, frame, ts)
+            cfg = entry["config"]
             counts = session.pose_bin_counts
-            min_per_pose = self._reg_cfg.min_samples_per_pose_bin
-            covered = [b for b in self._reg_cfg.required_pose_bins if counts.get(b, 0) >= min_per_pose]
-            missing = [b for b in self._reg_cfg.required_pose_bins if counts.get(b, 0) < min_per_pose]
+            min_per_pose = cfg.min_samples_per_pose_bin
+            covered = [b for b in cfg.required_pose_bins if counts.get(b, 0) >= min_per_pose]
+            missing = [b for b in cfg.required_pose_bins if counts.get(b, 0) < min_per_pose]
             return {
                 "accepted": res.accepted,
                 "reason": res.reason,
                 "pose_bin": res.pose_bin,
                 "accepted_count": res.accepted_count,
-                "min_samples": self._reg_cfg.min_samples,
-                "max_samples": self._reg_cfg.max_samples,
+                "min_samples": cfg.min_samples,
+                "max_samples": cfg.max_samples,
                 "min_per_pose": min_per_pose,
                 "pose_bin_counts": counts,
                 "covered_pose_bins": covered,
                 "missing_pose_bins": missing,
-                "ready_to_finalize": len(missing) == 0 and res.accepted_count >= self._reg_cfg.min_samples,
+                "ready_to_finalize": len(missing) == 0 and res.accepted_count >= cfg.min_samples,
                 "face_box": face_box,
                 "other_face_boxes": other_face_boxes,
                 "closest_face_selected": closest_selected,
@@ -390,6 +411,37 @@ class RegistrationApiRuntime:
                 "live_pose": live_pose,
                 "lighting": lighting,
             }
+
+    def upload_photos(self, *, registration_id: str, images_base64: list[str]) -> dict[str, Any]:
+        """Batch-process multiple uploaded multi-angle photos in a single request."""
+        if not images_base64 or not isinstance(images_base64, list):
+            raise RegistrationError("images_base64 must be a non-empty list of base64 JPEG/PNG images")
+        per_photo: list[dict[str, Any]] = []
+        last: dict[str, Any] | None = None
+        for idx, b64 in enumerate(images_base64):
+            r = self.submit_frame(registration_id=registration_id, image_base64=b64)
+            per_photo.append({
+                "index": idx,
+                "accepted": r["accepted"],
+                "reason": r["reason"],
+                "pose_bin": r["pose_bin"],
+                "lighting": r["lighting"],
+            })
+            last = r
+        assert last is not None
+        return {
+            "total_uploaded": len(images_base64),
+            "accepted_in_batch": sum(1 for item in per_photo if item["accepted"]),
+            "results": per_photo,
+            "accepted_count": last["accepted_count"],
+            "min_samples": last["min_samples"],
+            "max_samples": last["max_samples"],
+            "min_per_pose": last["min_per_pose"],
+            "pose_bin_counts": last["pose_bin_counts"],
+            "covered_pose_bins": last["covered_pose_bins"],
+            "missing_pose_bins": last["missing_pose_bins"],
+            "ready_to_finalize": last["ready_to_finalize"],
+        }
 
     def finalize(self, *, registration_id: str) -> dict[str, Any]:
         with self._lock:
@@ -554,12 +606,19 @@ def create_registration_api_server(
                         user_code=body.get("user_code", ""),
                         consent_ref=body.get("consent_ref", ""),
                         operator_ref=body.get("operator_ref", "desktop-admin"),
+                        capture_mode=body.get("capture_mode", "live"),
                     )
                     self._send_json(200, True, data=data)
                 elif parsed.path == "/api/v1/registration/frame":
                     data = runtime.submit_frame(
                         registration_id=body.get("registration_id", ""),
                         image_base64=body.get("image_base64", ""),
+                    )
+                    self._send_json(200, True, data=data)
+                elif parsed.path == "/api/v1/registration/upload_photos":
+                    data = runtime.upload_photos(
+                        registration_id=body.get("registration_id", ""),
+                        images_base64=body.get("images_base64") or [],
                     )
                     self._send_json(200, True, data=data)
                 elif parsed.path == "/api/v1/registration/finalize":
