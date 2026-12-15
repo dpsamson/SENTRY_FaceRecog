@@ -13,9 +13,11 @@ Design:
 * Quality thresholds come from configs/preprocessing.yaml (`quality:`), not code.
   They are starting values to be tuned on CALIBRATION sessions only.
 
-Limits (be honest in reports): blur, exposure, size and pose are measured.
-Occlusion is NOT measured directly; detector confidence and "face cut off by the
-frame edge" are only proxies for it.
+Limits (be honest in reports): blur, exposure, size, pose, and lower-face covering
+(masks/scarves covering nose & mouth) are measured. Lower-face covering detection
+compares forehead/temple skin against the nose-and-mouth band strictly below the
+eyes so normal eyeglasses are allowed while masks are rejected; extreme colored
+lighting or skin-toned masks closely matching the forehead may still bypass it.
 
 Landmark order (same as YuNet and the ArcFace template): the eye that appears on
 the image LEFT first, then the image-right eye, nose tip, image-left mouth
@@ -34,7 +36,19 @@ from typing import Any, Mapping, Protocol, Sequence, runtime_checkable
 import cv2
 import numpy as np
 
+from .alignment import AlignmentError, align_face
+
 LANDMARK_COUNT = 5
+_CANONICAL_TEMPLATE_112 = np.array(
+    [
+        [38.2946, 51.6963],
+        [73.5318, 51.5014],
+        [56.0252, 71.7366],
+        [41.5493, 92.3655],
+        [70.7299, 92.2041],
+    ],
+    dtype=np.float64,
+)
 
 
 class DetectionError(ValueError):
@@ -484,8 +498,24 @@ def create_detector(config: Mapping[str, Any], weights_path: str | Path | None =
 
 
 # --------------------------------------------------------------------------
-# Quality gating
+# Quality gating & lower-face covering (mask) check
 # --------------------------------------------------------------------------
+_REQUIRED_QUALITY_FIELDS = (
+    "min_face_px",
+    "min_detector_score",
+    "border_tolerance_px",
+    "blur_eval_size",
+    "blur_min_laplacian_var",
+    "exposure_mean_min",
+    "exposure_mean_max",
+    "max_clipped_fraction",
+    "max_roll_deg",
+    "max_yaw_ratio",
+    "pitch_ratio_min",
+    "pitch_ratio_max",
+)
+
+
 @dataclass(frozen=True)
 class QualityPolicy:
     min_face_px: float
@@ -500,6 +530,12 @@ class QualityPolicy:
     max_yaw_ratio: float
     pitch_ratio_min: float
     pitch_ratio_max: float
+    check_face_covering: bool = True
+    occlusion_min_upper_skin_ratio: float = 0.35
+    occlusion_min_lower_skin_ratio: float = 0.42
+    occlusion_max_skin_drop: float = 0.35
+    occlusion_min_lab_shift: float = 17.5
+    occlusion_extreme_lab_shift: float = 30.0
 
     def __post_init__(self) -> None:
         if self.blur_eval_size < 16:
@@ -511,21 +547,145 @@ class QualityPolicy:
         if self.pitch_ratio_min >= self.pitch_ratio_max:
             raise DetectionError("pitch_ratio_min must be < pitch_ratio_max")
         for name in ("min_face_px", "min_detector_score", "border_tolerance_px",
-                     "blur_min_laplacian_var", "max_roll_deg", "max_yaw_ratio"):
+                     "blur_min_laplacian_var", "max_roll_deg", "max_yaw_ratio",
+                     "occlusion_min_lab_shift", "occlusion_extreme_lab_shift"):
             if getattr(self, name) < 0:
                 raise DetectionError(f"{name} must be >= 0")
+        for name in ("occlusion_min_upper_skin_ratio", "occlusion_min_lower_skin_ratio",
+                     "occlusion_max_skin_drop"):
+            if not 0.0 <= getattr(self, name) <= 1.0:
+                raise DetectionError(f"{name} must be in [0, 1]")
 
     @classmethod
     def from_config(cls, section: Mapping[str, Any]) -> "QualityPolicy":
-        names = list(cls.__dataclass_fields__)
-        missing = [n for n in names if n not in section]
+        missing = [n for n in _REQUIRED_QUALITY_FIELDS if n not in section]
         if missing:
             raise DetectionError(f"quality config is missing: {missing}")
         try:
-            values = {n: (int(section[n]) if n == "blur_eval_size" else float(section[n])) for n in names}
+            values: dict[str, Any] = {
+                n: (int(section[n]) if n == "blur_eval_size" else float(section[n]))
+                for n in _REQUIRED_QUALITY_FIELDS
+            }
+            if "check_face_covering" in section:
+                raw_flag = section["check_face_covering"]
+                if not isinstance(raw_flag, bool):
+                    raise TypeError("check_face_covering must be boolean")
+                values["check_face_covering"] = raw_flag
+            for opt in (
+                "occlusion_min_upper_skin_ratio",
+                "occlusion_min_lower_skin_ratio",
+                "occlusion_max_skin_drop",
+                "occlusion_min_lab_shift",
+                "occlusion_extreme_lab_shift",
+            ):
+                if opt in section:
+                    values[opt] = float(section[opt])
         except (TypeError, ValueError) as exc:
             raise DetectionError("quality config values must be numbers") from exc
         return cls(**values)
+
+
+def _skin_mask_bgr(bgr: np.ndarray) -> np.ndarray:
+    """Illumination-tolerant YCrCb + HSV skin classifier for relative face-region checks."""
+    ycrcb = cv2.cvtColor(bgr, cv2.COLOR_BGR2YCrCb)
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    y, cr, cb = ycrcb[:, :, 0], ycrcb[:, :, 1], ycrcb[:, :, 2]
+    h, s, v = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+    m_ycrcb = (y > 30) & (cr >= 126) & (cr <= 180) & (cb >= 70) & (cb <= 134)
+    m_hsv = ((h <= 30) | (h >= 162)) & (s >= 14) & (s <= 215) & (v >= 30)
+    return m_ycrcb & m_hsv
+
+
+def _lab_median_shift(med_a: np.ndarray, med_b: np.ndarray) -> float:
+    """Weighted CIE Lab distance between two patch medians (emphasizes chroma over shadow)."""
+    dL = abs(float(med_a[0] - med_b[0]))
+    da = float(med_a[1] - med_b[1])
+    db = float(med_a[2] - med_b[2])
+    return float(math.sqrt((0.5 * dL) ** 2 + da * da + db * db))
+
+
+def assess_lower_face_covering(
+    image: np.ndarray,
+    landmarks: np.ndarray,
+    policy: QualityPolicy,
+) -> tuple[bool, dict[str, float]]:
+    """Detect significant lower-face coverings (masks/scarves/hand) while allowing eyeglasses.
+
+    Compares exposed upper-face skin reference zones (forehead, glabella, upper temples —
+    all strictly above eyeglasses frames/lenses) against the nose-tip and mouth region
+    (`y=70..106` in the canonical 112x112 aligned crop — strictly below eyeglasses).
+    """
+    try:
+        aligned = align_face(image, landmarks, _CANONICAL_TEMPLATE_112, 112).image
+    except AlignmentError:
+        return False, {}
+
+    lab = cv2.cvtColor(aligned, cv2.COLOR_BGR2LAB).astype(np.float32)
+    skin = _skin_mask_bgr(aligned)
+
+    # Upper skin reference candidates strictly above eyeglasses lenses/frames.
+    upper_zones = (
+        (lab[10:28, 34:78], skin[10:28, 34:78]),  # forehead center
+        (lab[26:39, 44:68], skin[26:39, 44:68]),  # upper glabella / brow bridge
+        (lab[16:34, 24:40], skin[16:34, 24:40]),  # left upper temple
+        (lab[16:34, 72:88], skin[16:34, 72:88]),  # right upper temple
+    )
+    best_lab, best_skin = max(upper_zones, key=lambda z: float(z[1].mean()))
+    upper_skin = float(best_skin.mean())
+    if int(best_skin.sum()) >= 15:
+        ref_med = np.median(best_lab[best_skin], axis=0)
+    else:
+        ref_med = np.median(best_lab.reshape(-1, 3), axis=0)
+
+    # Lower-face zones strictly below eyeglasses: nose-tip/mid-cheeks (70..86) & mouth/chin (86..106)
+    mid_lab = lab[70:86, 28:84]
+    lower_lab = lab[70:106, 28:84]
+    mid_skin = float(skin[70:86, 28:84].mean())
+    lower_skin = float(skin[70:106, 28:84].mean())
+    skin_drop = upper_skin - lower_skin
+
+    lower_med = np.median(lower_lab.reshape(-1, 3), axis=0)
+    mid_med = np.median(mid_lab.reshape(-1, 3), axis=0)
+    lower_shift = _lab_median_shift(lower_med, ref_med)
+    mid_shift = _lab_median_shift(mid_med, ref_med)
+
+    mid_shift_min = max(12.0, policy.occlusion_min_lab_shift - 2.5)
+    occluded = False
+    if upper_skin >= policy.occlusion_min_upper_skin_ratio:
+        # Case 1: Standard mask / scarf covering nose + mouth (strong skin drop + color shift)
+        if (
+            lower_skin < policy.occlusion_min_lower_skin_ratio
+            and mid_skin < 0.55
+            and skin_drop >= policy.occlusion_max_skin_drop
+            and lower_shift >= policy.occlusion_min_lab_shift
+            and mid_shift >= mid_shift_min
+        ):
+            occluded = True
+        # Case 2: High-contrast fabric covering both mid-face and lower-face (e.g., beige/tan cloth)
+        elif (
+            lower_shift >= (policy.occlusion_min_lab_shift + 6.5)
+            and mid_shift >= (policy.occlusion_min_lab_shift + 2.5)
+            and lower_skin < 0.45
+            and mid_skin < 0.50
+        ):
+            occluded = True
+    elif (
+        # Case 3: Bangs/cool light reduced upper_skin, but lower face has near-zero skin and huge shift
+        lower_skin < 0.12
+        and mid_skin < 0.12
+        and lower_shift >= policy.occlusion_extreme_lab_shift
+        and mid_shift >= policy.occlusion_extreme_lab_shift
+    ):
+        occluded = True
+
+    return occluded, {
+        "upper_skin_ratio": round(upper_skin, 4),
+        "lower_skin_ratio": round(lower_skin, 4),
+        "mid_skin_ratio": round(mid_skin, 4),
+        "lower_face_skin_drop": round(skin_drop, 4),
+        "lower_face_lab_shift": round(lower_shift, 3),
+        "mid_face_lab_shift": round(mid_shift, 3),
+    }
 
 
 @dataclass(frozen=True)
@@ -609,5 +769,11 @@ def assess_quality(image: np.ndarray, face: FaceDetection, policy: QualityPolicy
         fail("too_bright")
     if clipped > policy.max_clipped_fraction:
         fail("exposure_clipped")
+
+    if policy.check_face_covering:
+        covered, occ_metrics = assess_lower_face_covering(image, face.landmarks, policy)
+        metrics.update(occ_metrics)
+        if covered:
+            fail("face_covered")
 
     return QualityReport(not reasons, tuple(reasons), metrics)

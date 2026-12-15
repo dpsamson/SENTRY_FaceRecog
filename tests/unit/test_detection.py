@@ -175,3 +175,103 @@ def test_policy_requires_all_keys(raw_config):
     bad = dict(raw_config["quality"], pitch_ratio_min=0.9)
     with pytest.raises(DetectionError):
         QualityPolicy.from_config(bad)
+
+
+# ---------------- lower-face covering (masks vs eyeglasses) ----------------
+def _make_skin_face_image(make_face, *, mask_bgr=None, glasses=False, beard=False):
+    """Synthesize a textured skin-toned face image matching `make_face()` landmarks."""
+    rng = np.random.default_rng(77)
+    # Warm skin base (BGR ~ (130, 158, 200)) with high-frequency texture so Laplacian blur passes
+    img = np.full((320, 320, 3), (130, 158, 200), dtype=np.int16)
+    img += rng.integers(-14, 15, size=(320, 320, 3), dtype=np.int16)
+    img = np.clip(img, 0, 255).astype(np.uint8)
+    face = make_face()
+    x, y, bw, bh = face.box
+    lm = face.landmarks
+
+    # Subtle realistic eyes & mouth texture
+    for pt in (lm[0], lm[1]):
+        cv2.circle(img, (int(pt[0]), int(pt[1])), 6, (45, 42, 40), -1)
+    cv2.line(img, (int(lm[3][0]), int(lm[3][1])), (int(lm[4][0]), int(lm[4][1])), (95, 100, 165), 3)
+
+    if glasses:
+        # Thick black frames strictly around eyes + nose bridge (above nose tip)
+        lx, ly = int(lm[0][0]), int(lm[0][1])
+        rx, ry = int(lm[1][0]), int(lm[1][1])
+        cv2.rectangle(img, (lx - 26, ly - 16), (lx + 24, ly + 18), (18, 18, 18), 4)
+        cv2.rectangle(img, (rx - 24, ry - 16), (rx + 26, ry + 18), (18, 18, 18), 4)
+        cv2.line(img, (lx + 24, ly - 2), (rx - 24, ry - 2), (18, 18, 18), 4)
+
+    if beard:
+        # Chin & jawline beard below the mouth, leaving nose tip and upper cheeks uncovered
+        mouth_y = int((lm[3][1] + lm[4][1]) / 2.0)
+        cv2.rectangle(img, (int(x + 0.15 * bw), mouth_y + 4), (int(x + 0.85 * bw), int(y + bh)), (32, 30, 28), -1)
+
+    if mask_bgr is not None:
+        # Face mask covering nose tip, mouth, and lower cheeks
+        nose_y = int(lm[2][1])
+        pts = np.array(
+            [
+                [int(x + 0.12 * bw), nose_y - 10],
+                [int(lm[2][0]), nose_y - 18],
+                [int(x + 0.88 * bw), nose_y - 10],
+                [int(x + 0.90 * bw), int(y + bh)],
+                [int(x + 0.10 * bw), int(y + bh)],
+            ],
+            dtype=np.int32,
+        )
+        cv2.fillPoly(img, [pts], mask_bgr)
+        # Re-add slight fabric texture so blur check doesn't mask the covering check
+        noise = rng.integers(-6, 7, size=(320, 320, 3), dtype=np.int16)
+        mask_bin = np.zeros((320, 320), dtype=np.uint8)
+        cv2.fillPoly(mask_bin, [pts], 255)
+        textured = np.clip(img.astype(np.int16) + noise, 0, 255).astype(np.uint8)
+        img[mask_bin == 255] = textured[mask_bin == 255]
+
+    return img, face
+
+
+def test_unmasked_and_eyeglasses_pass_face_covering_check(make_face, policy):
+    img_plain, face = _make_skin_face_image(make_face)
+    rep_plain = assess_quality(img_plain, face, policy)
+    assert "face_covered" not in rep_plain.reasons
+    assert rep_plain.passed, rep_plain.reasons
+
+    img_glasses, face = _make_skin_face_image(make_face, glasses=True)
+    rep_glasses = assess_quality(img_glasses, face, policy)
+    assert "face_covered" not in rep_glasses.reasons
+    assert rep_glasses.passed, rep_glasses.reasons
+
+    img_beard, face = _make_skin_face_image(make_face, beard=True)
+    rep_beard = assess_quality(img_beard, face, policy)
+    assert "face_covered" not in rep_beard.reasons
+
+
+@pytest.mark.parametrize(
+    "mask_bgr",
+    [
+        (215, 165, 95),   # surgical blue mask
+        (28, 28, 30),     # black cloth / KN95 mask
+        (235, 235, 238),  # white KN95 mask
+        (125, 125, 128),  # gray cloth mask
+    ],
+)
+def test_masks_rejected_as_face_covered(make_face, policy, mask_bgr):
+    img_masked, face = _make_skin_face_image(make_face, mask_bgr=mask_bgr)
+    rep = assess_quality(img_masked, face, policy)
+    assert not rep.passed
+    assert "face_covered" in rep.reasons
+
+
+def test_glasses_plus_mask_still_rejected(make_face, policy):
+    img_both, face = _make_skin_face_image(make_face, glasses=True, mask_bgr=(215, 165, 95))
+    rep = assess_quality(img_both, face, policy)
+    assert not rep.passed
+    assert "face_covered" in rep.reasons
+
+
+def test_face_covering_check_can_be_disabled(make_face, raw_config):
+    disabled = QualityPolicy.from_config({**raw_config["quality"], "check_face_covering": False})
+    img_masked, face = _make_skin_face_image(make_face, mask_bgr=(215, 165, 95))
+    rep = assess_quality(img_masked, face, disabled)
+    assert "face_covered" not in rep.reasons

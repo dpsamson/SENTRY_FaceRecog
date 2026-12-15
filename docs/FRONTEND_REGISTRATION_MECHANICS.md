@@ -104,6 +104,7 @@ The Frontend does **not** need to implement blur, exposure, or pose math — jus
 | `reason` | Suggested User Hint |
 |---|---|
 | `no_face` | "No face detected — center your face in the camera." |
+| `face_covered` | "Face covering / mask detected — please remove mask (eyeglasses are allowed)." |
 | `blurry` | "Hold steady — frame is blurry." |
 | `too_dark` | "Too dark — move to a brighter area." |
 | `too_bright` / `exposure_clipped` | "Too bright / glare — reduce direct light on your face." |

@@ -576,6 +576,7 @@ class DemoRuntime:
                 face_box = None
                 live_pose = None
                 lighting = None
+                face_covered = False
                 if det.faces:
                     faces_sorted = sorted(
                         det.faces, key=lambda f: float(f.box[2]) * float(f.box[3]), reverse=True
@@ -585,6 +586,7 @@ class DemoRuntime:
                     other_face_boxes = [[round(v, 1) for v in f.box] for f in faces_sorted[1:]]
                     closest_face_selected = len(faces_sorted) > 1
                     q_tmp = assess_quality(frame, primary_face, self._preproc.quality)
+                    face_covered = "face_covered" in q_tmp.reasons
                     if "yaw_ratio" in q_tmp.metrics and "pitch_ratio" in q_tmp.metrics:
                         live_pose = {
                             "yaw": round(float(q_tmp.metrics["yaw_ratio"]), 3),
@@ -650,6 +652,7 @@ class DemoRuntime:
                 "closest_face_selected": closest_face_selected if mode in ("webcam", "ip_camera") else False,
                 "live_pose": live_pose if mode in ("webcam", "ip_camera") else None,
                 "lighting": lighting if mode in ("webcam", "ip_camera") else None,
+                "face_covered": face_covered if mode in ("webcam", "ip_camera") else False,
             }
 
     def finalize_registration(self, *, registration_id: str) -> dict[str, Any]:
@@ -798,6 +801,7 @@ class DemoRuntime:
             frame_size = [240, 240]
             other_face_boxes: list[list[float]] = []
             closest_face_selected = False
+            face_covered = False
             wire_face_count: int | None = None
             early_exit = False
             model_version = self._synth_embedder.spec.model_version
@@ -866,6 +870,7 @@ class DemoRuntime:
                     closest_face_selected = detected_count > 1
                     wire_face_count = 1
                     q_rep = assess_quality(frame, face, self._preproc.quality)
+                    face_covered = "face_covered" in q_rep.reasons
                     if not q_rep.passed:
                         early_exit = True
                         self._saved_embeddings_count += 1
@@ -919,6 +924,7 @@ class DemoRuntime:
                 "user_code": ucode if res_status == "matched" else None,
                 "face_count": face_count,
                 "closest_face_selected": closest_face_selected,
+                "face_covered": face_covered,
                 "similarity_score": round(sim, 4) if sim is not None else None,
                 "runner_up_score": round(ru, 4) if ru is not None else None,
                 "margin": round(margin, 4) if margin is not None else None,

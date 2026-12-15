@@ -370,6 +370,7 @@ class RegistrationApiRuntime:
             closest_selected = False
             live_pose = None
             lighting = None
+            face_covered = False
             if det.faces:
                 faces_sorted = sorted(
                     det.faces, key=lambda f: float(f.box[2]) * float(f.box[3]), reverse=True
@@ -379,6 +380,7 @@ class RegistrationApiRuntime:
                 other_face_boxes = [[round(v, 1) for v in f.box] for f in faces_sorted[1:]]
                 closest_selected = len(faces_sorted) > 1
                 q_tmp = assess_quality(frame, primary, self._preproc.quality)
+                face_covered = "face_covered" in q_tmp.reasons
                 if "yaw_ratio" in q_tmp.metrics and "pitch_ratio" in q_tmp.metrics:
                     live_pose = {
                         "yaw": round(float(q_tmp.metrics["yaw_ratio"]), 3),
@@ -410,6 +412,7 @@ class RegistrationApiRuntime:
                 "frame_size": [int(frame.shape[1]), int(frame.shape[0])],
                 "live_pose": live_pose,
                 "lighting": lighting,
+                "face_covered": face_covered,
             }
 
     def upload_photos(self, *, registration_id: str, images_base64: list[str]) -> dict[str, Any]:
@@ -426,6 +429,7 @@ class RegistrationApiRuntime:
                 "reason": r["reason"],
                 "pose_bin": r["pose_bin"],
                 "lighting": r["lighting"],
+                "face_covered": r["face_covered"],
             })
             last = r
         assert last is not None

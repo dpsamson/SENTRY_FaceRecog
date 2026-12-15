@@ -502,14 +502,17 @@ function App() {
         regOverlayRef.current,
         regVideoRef.current,
         res.face_box,
-        res.accepted ? "#22c55e" : "#f59e0b",
+        res.accepted ? "#22c55e" : (res.face_covered ? "#ef4444" : "#f59e0b"),
         res.other_face_boxes || [],
         res.frame_size || null,
       );
       applyFrameResult(res);
       const closestNote = res.closest_face_selected ? " (closest face selected)" : "";
+      const rejectLabel = res.face_covered
+        ? "Mask / face covering detected — remove mask (eyeglasses are OK)"
+        : ("Waiting: " + res.reason);
       setRegMsg({
-        text: (res.accepted ? ("Captured: " + (POSE_LABELS[res.pose_bin] || res.pose_bin)) : ("Waiting: " + res.reason)) + closestNote,
+        text: (res.accepted ? ("Captured: " + (POSE_LABELS[res.pose_bin] || res.pose_bin)) : rejectLabel) + closestNote,
         err: !res.accepted,
       });
     } catch (e) {
@@ -633,7 +636,7 @@ function App() {
           recOverlayRef.current,
           recVideoRef.current,
           res.face_box,
-          res.recognition_status === "matched" ? "#22c55e" : "#f59e0b",
+          res.recognition_status === "matched" ? "#22c55e" : (res.face_covered ? "#ef4444" : "#f59e0b"),
           res.other_face_boxes || [],
           res.frame_size || null,
         );
@@ -1041,13 +1044,17 @@ function App() {
                 <div class="status-big">
                   ${!recResult
                     ? "Waiting for frame..."
-                    : recResult.recognition_status === "matched"
-                      ? `${recResult.display_name} (${recResult.user_code})`
-                      : recResult.recognition_status.toUpperCase().replace("_", " ")}
+                    : recResult.face_covered
+                      ? "FACE COVERING DETECTED"
+                      : recResult.recognition_status === "matched"
+                        ? `${recResult.display_name} (${recResult.user_code})`
+                        : recResult.recognition_status.toUpperCase().replace("_", " ")}
                 </div>
                 <div class="status-sub">
                   ${recResult
-                    ? `Status: ${recResult.recognition_status} | Faces: ${recResult.face_count}${recResult.closest_face_selected ? " (recognizing closest)" : ""} | Latency: ${recResult.latency_ms} ms${recResult.reason ? " | Reason: " + recResult.reason : ""}`
+                    ? (recResult.face_covered
+                        ? `Remove mask / lower-face covering (eyeglasses are OK) | Faces: ${recResult.face_count} | Latency: ${recResult.latency_ms} ms`
+                        : `Status: ${recResult.recognition_status} | Faces: ${recResult.face_count}${recResult.closest_face_selected ? " (recognizing closest)" : ""} | Latency: ${recResult.latency_ms} ms${recResult.reason ? " | Reason: " + recResult.reason : ""}`)
                     : "Status: — | Faces: 0 | Latency: —"}
                 </div>
               </div>

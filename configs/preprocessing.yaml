@@ -40,6 +40,13 @@ quality:
   max_yaw_ratio: 0.48 # |nose_x - eye_mid_x| / eye_distance (allows far_left / far_right registration turns)
   pitch_ratio_min: 0.15 # (nose_y - eye_mid_y) / (mouth_mid_y - eye_mid_y) — relaxed for upward tilt
   pitch_ratio_max: 0.70
+  # Lower-face covering / mask gate (rejects masks/scarves over nose & mouth while allowing eyeglasses)
+  check_face_covering: true
+  occlusion_min_upper_skin_ratio: 0.35
+  occlusion_min_lower_skin_ratio: 0.42
+  occlusion_max_skin_drop: 0.35
+  occlusion_min_lab_shift: 17.5
+  occlusion_extreme_lab_shift: 30.0
 
 image_limits:
   max_file_bytes: 15000000
