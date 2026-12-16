@@ -1,0 +1,1050 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>SENTRY Evaluation Studio — Real-Data Paper Charts</title>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+<script src="https://unpkg.com/htm@3.1.1/dist/htm.umd.js" crossorigin></script>
+<style>
+  :root {
+    --bg: #0b1220; --panel: #111a2e; --panel-2: #17233d; --border: #253453;
+    --text: #e6edf7; --muted: #93a4c3; --blue: #3b82f6; --green: #22c55e;
+    --amber: #f59e0b; --red: #ef4444; --purple: #a855f7;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+  header {
+    background: var(--panel); border-bottom: 1px solid var(--border);
+    padding: 13px 22px; display: flex; flex-wrap: wrap; align-items: center;
+    justify-content: space-between; gap: 12px;
+  }
+  .brand h1 { margin: 0; font-size: 18px; letter-spacing: 0.2px; }
+  .brand small { color: var(--muted); font-size: 12px; }
+  .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px;
+    border-radius: 999px; font-size: 12px; font-weight: 600;
+    background: var(--panel-2); border: 1px solid var(--border);
+  }
+  .pill.green { color: #86efac; border-color: #166534; background: #052e16; }
+  .pill.amber { color: #fde68a; border-color: #854d0e; background: #2c1a05; }
+  .pill.red   { color: #fca5a5; border-color: #991b1b; background: #2c0b0e; }
+  .pill.blue  { color: #93c5fd; border-color: #1d4ed8; background: #0c1d3d; }
+
+  nav.tabs {
+    display: flex; gap: 8px; padding: 11px 22px;
+    background: var(--panel); border-bottom: 1px solid var(--border);
+  }
+  nav.tabs button {
+    background: transparent; color: var(--muted); border: 1px solid transparent;
+    padding: 9px 16px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 14px;
+  }
+  nav.tabs button.active {
+    background: var(--panel-2); color: var(--text); border-color: var(--blue);
+  }
+  main { max-width: 1240px; margin: 18px auto 48px; padding: 0 20px; }
+  .grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 16px; }
+  .grid-even { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 920px) { .grid, .grid-even { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 16px 18px; margin-bottom: 14px;
+  }
+  .card h2 { margin: 0 0 10px; font-size: 16px; }
+  .card h3 { margin: 12px 0 6px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; }
+
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .row > * { flex: 1; min-width: 140px; }
+  label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  input, select {
+    width: 100%; background: var(--bg); color: var(--text);
+    border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; font-size: 14px;
+  }
+  button.btn {
+    background: var(--blue); color: #fff; border: 0; border-radius: 8px;
+    padding: 10px 16px; font-weight: 600; font-size: 14px; cursor: pointer;
+    transition: opacity .15s ease;
+  }
+  button.btn.lg { padding: 12px 18px; font-size: 15px; width: 100%; }
+  button.btn.secondary { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
+  button.btn.green { background: #16a34a; }
+  button.btn.amber { background: #d97706; }
+  button.btn.red   { background: #dc2626; }
+  button.btn.ghost { background: transparent; color: var(--muted); border: 1px solid var(--border); }
+  button.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .stepper { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+  .step-item {
+    flex: 1; min-width: 150px; background: var(--panel-2); border: 1px solid var(--border);
+    border-radius: 10px; padding: 9px 12px; display: flex; align-items: center; gap: 10px;
+    font-size: 12px; color: var(--muted);
+  }
+  .step-item.active { border-color: var(--blue); color: var(--text); background: #0f2142; }
+  .step-item.done { border-color: #166534; color: #bbf7d0; background: #052e16; }
+  .step-num {
+    width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
+    font-weight: 700; font-size: 12px; background: var(--bg); border: 1px solid var(--border);
+    flex: 0 0 auto;
+  }
+  .step-item.active .step-num { background: var(--blue); color: #fff; border-color: var(--blue); }
+  .step-item.done .step-num { background: var(--green); color: #052e16; border-color: var(--green); }
+
+  .prompt-card {
+    background: linear-gradient(135deg, #0f2142, #17233d);
+    border: 1px solid #1d4ed8; border-radius: 10px; padding: 12px 14px;
+    margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+  }
+  .prompt-card.ready { background: linear-gradient(135deg, #052e16, #112a1d); border-color: #16a34a; }
+  .prompt-title { font-size: 15px; font-weight: 700; }
+  .prompt-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+  .video-wrap {
+    position: relative; background: #000; border-radius: 10px;
+    overflow: hidden; border: 1px solid var(--border); aspect-ratio: 4 / 3;
+  }
+  .video-wrap video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .video-wrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+
+  .pose-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 10px 0; }
+  .pose-chip {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 8px 11px; border-radius: 8px; font-size: 12px; font-weight: 600;
+    background: var(--bg); border: 1px solid var(--border); color: var(--muted);
+  }
+  .pose-chip.done { background: #052e16; color: #86efac; border-color: #166534; }
+
+  .cond-pills { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 10px; }
+  .cond-btn {
+    padding: 7px 11px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--muted); cursor: pointer; font-size: 12px; font-weight: 600;
+  }
+  .cond-btn.active { background: #1e3a8a; color: #dbeafe; border-color: var(--blue); }
+
+  .progress { height: 10px; background: var(--bg); border-radius: 999px; overflow: hidden; border: 1px solid var(--border); margin: 6px 0; }
+  .progress > div { height: 100%; background: linear-gradient(90deg, var(--blue), var(--green)); transition: width .2s ease; }
+
+  .kpi-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 14px; }
+  @media (max-width: 960px) { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
+  .kpi {
+    background: var(--panel); border: 1px solid var(--border); border-top: 3px solid var(--blue);
+    border-radius: 10px; padding: 11px 13px;
+  }
+  .kpi .val { font-size: 22px; font-weight: 800; color: var(--text); }
+  .kpi .lbl { font-size: 11px; text-transform: uppercase; color: var(--muted); font-weight: 700; margin-top: 2px; }
+  .kpi .sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+  .chart-card {
+    background: #ffffff; color: #111827; border-radius: 10px; padding: 8px;
+    border: 1px solid var(--border); overflow: hidden;
+  }
+  .chart-card svg { width: 100%; height: auto; display: block; }
+
+  .grade-banner {
+    padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border);
+    background: var(--panel-2); margin-top: 10px;
+  }
+  .grade-banner.good { background: #052e16; border-color: #16a34a; color: #bbf7d0; }
+  .grade-banner.warn { background: #2c1a05; border-color: #d97706; color: #fde68a; }
+  .grade-banner.bad  { background: #2c0b0e; border-color: #dc2626; color: #fecaca; }
+  .grade-big { font-size: 18px; font-weight: 800; }
+
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 8px 9px; border-bottom: 1px solid var(--border); text-align: left; }
+  th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
+  .msg { margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .msg.err { color: #fca5a5; }
+  .msg.ok  { color: #86efac; }
+  .banner-warn {
+    background: #2c1a05; border: 1px solid #854d0e; color: #fde68a;
+    padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; font-size: 13px;
+  }
+  .status-sub { font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script>
+const { useState, useEffect, useRef, useCallback } = React;
+const html = htm.bind(React.createElement);
+
+const POSE_ORDER = ["frontal", "slight_left", "far_left", "slight_right", "far_right", "up", "down"];
+const POSE_LABELS = {
+  frontal: "Look Straight",
+  slight_left: "Slight Left",
+  far_left: "Far Left",
+  slight_right: "Slight Right",
+  far_right: "Far Right",
+  up: "Look Slightly Up",
+  down: "Look Slightly Down",
+};
+const COND_OPTIONS = [
+  ["normal", "Normal (General)"],
+  ["angled_pose", "Angled Pose"],
+  ["varied_lighting", "Varied Lighting"],
+  ["glasses", "With Glasses"],
+  ["mask_covered", "Mask Test (Gate)"],
+];
+
+async function api(url, body = null) {
+  const opts = body !== null
+    ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+    : { method: "GET" };
+  const r = await fetch(url, opts);
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+  return data;
+}
+
+function grabVideoDataUrl(videoEl) {
+  if (!videoEl || !videoEl.videoWidth || !videoEl.videoHeight) return null;
+  const c = document.createElement("canvas");
+  c.width = videoEl.videoWidth;
+  c.height = videoEl.videoHeight;
+  c.getContext("2d").drawImage(videoEl, 0, 0);
+  return c.toDataURL("image/jpeg", 0.88);
+}
+
+function drawBox(canvasEl, videoEl, box, color = "#22c55e", otherBoxes = [], frameSize = null) {
+  if (!canvasEl) return;
+  const w = (frameSize && frameSize[0]) || (videoEl && videoEl.videoWidth) || 640;
+  const h = (frameSize && frameSize[1]) || (videoEl && videoEl.videoHeight) || 480;
+  canvasEl.width = w;
+  canvasEl.height = h;
+  const ctx = canvasEl.getContext("2d");
+  ctx.clearRect(0, 0, w, h);
+  if (otherBoxes && otherBoxes.length) {
+    ctx.save();
+    ctx.strokeStyle = "#94a3b8";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
+    for (const ob of otherBoxes) ctx.strokeRect(ob[0], ob[1], ob[2], ob[3]);
+    ctx.restore();
+  }
+  if (!box) return;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(box[0], box[1], box[2], box[3]);
+}
+
+async function svgStringToPngDataUrl(svgText, scale = 2) {
+  return new Promise((resolve) => {
+    try {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(svgText, "image/svg+xml");
+      const svgEl = doc.documentElement;
+      const w = parseFloat(svgEl.getAttribute("width") || "720");
+      const h = parseFloat(svgEl.getAttribute("height") || "440");
+      const blob = new Blob([svgText], { type: "image/svg+xml;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(w * scale);
+        canvas.height = Math.round(h * scale);
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        URL.revokeObjectURL(url);
+        resolve(canvas.toDataURL("image/png"));
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
+      img.src = url;
+    } catch (_) {
+      resolve(null);
+    }
+  });
+}
+
+function fmtPct(v) {
+  return v === null || v === undefined ? "—" : (v * 100).toFixed(1) + "%";
+}
+
+function App() {
+  const [tab, setTab] = useState("enroll");
+  const [status, setStatus] = useState({
+    ready: false,
+    status_message: "Loading...",
+    next_user_code: "U001",
+    export_dir: "outputs/paper_eval",
+    policy: { accept_threshold: 0.65, reject_threshold: 0.45, runner_up_margin: 0.08 },
+    registration: { min_samples: 35, target_samples: 45, max_samples: 70, min_per_pose: 5, required_pose_bins: POSE_ORDER },
+    counts: { enrolled_active: 0, known_probes: 0, unknown_probes: 0, mask_probes: 0, glasses_probes: 0, total_probes: 0 },
+  });
+  const [participants, setParticipants] = useState([]);
+  const [unknownInfo, setUnknownInfo] = useState({ probe_count: 0, burst_count: 0 });
+  const [bursts, setBursts] = useState([]);
+  const [evalData, setEvalData] = useState(null);
+
+  // Camera state (Local + USB Webcams only)
+  const [cameras, setCameras] = useState([]);
+  const [selectedCam, setSelectedCam] = useState("");
+  const [camError, setCamError] = useState("");
+  const streamRef = useRef(null);
+  const regVideoRef = useRef(null);
+  const regOverlayRef = useRef(null);
+  const probeVideoRef = useRef(null);
+  const probeOverlayRef = useRef(null);
+
+  // Tab 1: Registration state
+  const [userCode, setUserCode] = useState("U001");
+  const [localLabel, setLocalLabel] = useState("");
+  const [regStep, setRegStep] = useState(1); // 1=Setup, 2=Capture, 3=Finalize, 4=Verify, 5=Done
+  const [regId, setRegId] = useState(null);
+  const [regCounts, setRegCounts] = useState({});
+  const [regCovered, setRegCovered] = useState([]);
+  const [regMissing, setRegMissing] = useState(POSE_ORDER);
+  const [regAccepted, setRegAccepted] = useState(0);
+  const [regMin, setRegMin] = useState(35);
+  const [regMax, setRegMax] = useState(70);
+  const [minPerPose, setMinPerPose] = useState(5);
+  const [autoCapture, setAutoCapture] = useState(true);
+  const [lighting, setLighting] = useState(null);
+  const [lastActivated, setLastActivated] = useState(null);
+  const [regMsg, setRegMsg] = useState({ text: "", err: false });
+  const regBusyRef = useRef(false);
+
+  // Tab 2: Probe Burst state
+  const [probeTarget, setProbeTarget] = useState("UNKNOWN");
+  const [probeCond, setProbeCond] = useState("normal");
+  const [burstSize, setBurstSize] = useState(10);
+  const [burstRunning, setBurstRunning] = useState(false);
+  const [burstProgress, setBurstProgress] = useState({ done: 0, total: 0 });
+  const [lastProbe, setLastProbe] = useState(null);
+  const [probeMsg, setProbeMsg] = useState({ text: "", err: false });
+  const burstAbortRef = useRef(false);
+
+  // Tab 3: Export / Purge state
+  const [exportMsg, setExportMsg] = useState({ text: "", err: false });
+  const [exporting, setExporting] = useState(false);
+
+  const refreshAll = useCallback(async (syncNextCode = false) => {
+    try {
+      const [st, part, br] = await Promise.all([
+        api("/api/status"),
+        api("/api/participants"),
+        api("/api/probes/bursts"),
+      ]);
+      setStatus(st);
+      setRegMin(st.registration.min_samples);
+      setRegMax(st.registration.max_samples);
+      setMinPerPose(st.registration.min_per_pose);
+      if (syncNextCode) setUserCode(st.next_user_code || "U001");
+      setParticipants(part.participants || []);
+      setUnknownInfo(part.unknown || { probe_count: 0, burst_count: 0 });
+      setBursts(br.bursts || []);
+      if (st.ready) {
+        const ev = await api("/api/eval/summary");
+        setEvalData(ev);
+      }
+    } catch (_) {}
+  }, []);
+
+  useEffect(() => { refreshAll(true); }, [refreshAll]);
+
+  const stopWebcam = useCallback(() => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(t => t.stop());
+      streamRef.current = null;
+    }
+  }, []);
+
+  const attachStream = (videoEl, stream) => {
+    if (!videoEl || !stream) return;
+    if (videoEl.srcObject !== stream) videoEl.srcObject = stream;
+    videoEl.play().catch(() => {});
+  };
+
+  const ensureWebcam = useCallback(async (deviceId = null) => {
+    if (streamRef.current && !deviceId) {
+      attachStream(regVideoRef.current, streamRef.current);
+      attachStream(probeVideoRef.current, streamRef.current);
+      return;
+    }
+    stopWebcam();
+    try {
+      const video = deviceId
+        ? { deviceId: { exact: deviceId }, width: 640, height: 480, frameRate: { ideal: 24, max: 30 } }
+        : { width: 640, height: 480, frameRate: { ideal: 24, max: 30 } };
+      const stream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
+      streamRef.current = stream;
+      setCamError("");
+      attachStream(regVideoRef.current, stream);
+      attachStream(probeVideoRef.current, stream);
+      if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
+        const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput");
+        setCameras(devs);
+        if (!deviceId && devs.length) setSelectedCam(devs[0].deviceId);
+      }
+    } catch (err) {
+      setCamError("Camera unavailable: " + err.message);
+    }
+  }, [stopWebcam]);
+
+  useEffect(() => {
+    if (tab === "enroll" || tab === "probe") ensureWebcam();
+  }, [tab, regStep, ensureWebcam]);
+
+  // ---------------- Tab 1: Registration ----------------
+  const startRegistration = async () => {
+    try {
+      const res = await api("/api/register/start", {
+        user_code: userCode.trim().toUpperCase(),
+        local_label: localLabel.trim(),
+      });
+      setRegId(res.registration_id);
+      setRegCounts({});
+      setRegCovered([]);
+      setRegMissing(res.required_pose_bins || POSE_ORDER);
+      setRegAccepted(0);
+      setLighting(null);
+      setRegStep(2);
+      setRegMsg({ text: `Capturing for ${res.user_code}. Move head naturally across all 7 angles.`, err: false });
+    } catch (e) {
+      setRegMsg({ text: e.message, err: true });
+    }
+  };
+
+  const captureRegFrame = useCallback(async () => {
+    if (!regId || regBusyRef.current || regStep !== 2) return;
+    const img = grabVideoDataUrl(regVideoRef.current);
+    if (!img) return;
+    regBusyRef.current = true;
+    try {
+      const res = await api("/api/register/frame", { registration_id: regId, image_data_url: img });
+      drawBox(
+        regOverlayRef.current,
+        regVideoRef.current,
+        res.face_box,
+        res.accepted ? "#22c55e" : (res.face_covered ? "#ef4444" : "#f59e0b"),
+        res.other_face_boxes || [],
+        res.frame_size || null,
+      );
+      setRegCovered(res.covered_pose_bins || []);
+      setRegMissing(res.missing_pose_bins || []);
+      setRegAccepted(res.accepted_count || 0);
+      setRegCounts(res.pose_bin_counts || {});
+      if (res.lighting) setLighting(res.lighting);
+      const rejectLabel = res.face_covered
+        ? "Mask / face covering detected — please remove mask (glasses are OK)"
+        : ("Waiting: " + res.reason);
+      setRegMsg({
+        text: res.accepted ? ("Captured: " + (POSE_LABELS[res.pose_bin] || res.pose_bin)) : rejectLabel,
+        err: !res.accepted,
+      });
+      if ((res.missing_pose_bins || []).length === 0 && (res.accepted_count || 0) >= (res.max_samples || 70)) {
+        setRegStep(3);
+      }
+    } catch (e) {
+      setRegMsg({ text: e.message, err: true });
+    } finally {
+      regBusyRef.current = false;
+    }
+  }, [regId, regStep]);
+
+  useEffect(() => {
+    if (tab !== "enroll" || regStep !== 2 || !regId || !autoCapture) return;
+    const id = setInterval(() => { captureRegFrame(); }, 45);
+    return () => clearInterval(id);
+  }, [tab, regStep, regId, autoCapture, captureRegFrame]);
+
+  const finalizeReg = async () => {
+    if (!regId) return;
+    try {
+      const res = await api("/api/register/finalize", { registration_id: regId });
+      if (res.status === "ready_for_verification") {
+        setRegStep(4);
+        setRegMsg({ text: `Quality & duplicate checks passed (${res.samples_kept} kept, ${res.outliers_dropped} outliers dropped). Look straight to verify & activate.`, err: false });
+      } else {
+        setRegMsg({ text: `Registration rejected: ${res.reason}`, err: true });
+        setRegId(null);
+        setRegStep(1);
+      }
+    } catch (e) { setRegMsg({ text: e.message, err: true }); }
+  };
+
+  const verifyActivateReg = async () => {
+    if (!regId) return;
+    try {
+      const p1 = grabVideoDataUrl(regVideoRef.current);
+      await new Promise(r => setTimeout(r, 120));
+      const p2 = grabVideoDataUrl(regVideoRef.current);
+      if (!p1 || !p2) throw new Error("Webcam frame unavailable");
+      const res = await api("/api/register/verify_and_activate", { registration_id: regId, probe_data_urls: [p1, p2] });
+      if (res.verified) {
+        setLastActivated({ user_code: res.user_code, local_label: res.local_label, sim: res.self_similarity });
+        setRegStep(5);
+        setRegId(null);
+        setRegMsg({ text: `Enrolled ${res.user_code} (self-similarity ${res.self_similarity}). Gallery re-scored!`, err: false });
+        await refreshAll(true);
+      } else {
+        setRegMsg({ text: `Verification failed (${res.reason}). Look straight at camera and retry.`, err: true });
+      }
+    } catch (e) { setRegMsg({ text: e.message, err: true }); }
+  };
+
+  const cancelReg = async () => {
+    if (regId) { try { await api("/api/register/cancel", { registration_id: regId }); } catch (_) {} }
+    setRegId(null);
+    setRegStep(1);
+    setRegCounts({});
+    setRegCovered([]);
+    setRegMissing(POSE_ORDER);
+    setRegAccepted(0);
+    setLighting(null);
+    setRegMsg({ text: "Registration cancelled.", err: false });
+  };
+
+  const goTestParticipant = (code) => {
+    setProbeTarget(code);
+    setProbeCond("normal");
+    setTab("probe");
+  };
+
+  // ---------------- Tab 2: 1-Click Auto-Capture Test Burst ----------------
+  const runSingleProbe = async (burstId = null) => {
+    const img = grabVideoDataUrl(probeVideoRef.current);
+    if (!img) throw new Error("Webcam frame unavailable");
+    const res = await api("/api/probe/capture", {
+      image_data_url: img,
+      expected_user_code: probeTarget === "UNKNOWN" ? null : probeTarget,
+      condition: probeCond,
+      burst_id: burstId,
+    });
+    setLastProbe(res);
+    const boxColor = (res.grade === "CORRECT_MATCH" || res.grade === "CORRECT_UNKNOWN_REJECT" || res.grade === "MASK_CAUGHT")
+      ? "#22c55e"
+      : (res.face_covered || res.grade === "WRONG_USER_ACCEPT" || res.grade === "UNKNOWN_FALSE_ACCEPT")
+        ? "#ef4444" : "#f59e0b";
+    drawBox(probeOverlayRef.current, probeVideoRef.current, res.face_box, boxColor, res.other_face_boxes || [], res.frame_size || null);
+    return res;
+  };
+
+  const runTestBurst = async () => {
+    if (burstRunning) return;
+    setBurstRunning(true);
+    burstAbortRef.current = false;
+    setProbeMsg({ text: "", err: false });
+    const bid = "burst-" + Date.now().toString(36);
+    setBurstProgress({ done: 0, total: burstSize });
+    let captured = 0;
+    try {
+      for (let i = 0; i < burstSize; i++) {
+        if (burstAbortRef.current) break;
+        await runSingleProbe(bid);
+        captured += 1;
+        setBurstProgress({ done: captured, total: burstSize });
+        if (i + 1 < burstSize) await new Promise(r => setTimeout(r, 150));
+      }
+      setProbeMsg({
+        text: `Recorded ${captured} test frames for ${probeTarget} (${probeCond}). All charts updated live!`,
+        err: false,
+      });
+      await refreshAll(false);
+    } catch (e) {
+      setProbeMsg({ text: e.message, err: true });
+    } finally {
+      setBurstRunning(false);
+    }
+  };
+
+  const deleteBurst = async (bid) => {
+    try {
+      await api("/api/probes/delete_burst", { burst_id: bid });
+      await refreshAll(false);
+    } catch (e) { setProbeMsg({ text: e.message, err: true }); }
+  };
+
+  const removeParticipant = async (code) => {
+    if (!window.confirm(`Remove ${code} and delete their recorded test probes?`)) return;
+    try {
+      await api("/api/participant/remove", { user_code: code, delete_probes: true });
+      await refreshAll(true);
+    } catch (e) { setExportMsg({ text: e.message, err: true }); }
+  };
+
+  // ---------------- Tab 3: Export & Purge ----------------
+  const exportPaperBundle = async () => {
+    if (!evalData || !evalData.charts_svg) return;
+    setExporting(true);
+    setExportMsg({ text: "Rendering 2x high-res PNGs & writing paper bundle...", err: false });
+    try {
+      const pngs = {};
+      for (const [key, svgText] of Object.entries(evalData.charts_svg)) {
+        const pngUrl = await svgStringToPngDataUrl(svgText, 2);
+        if (pngUrl) pngs[key] = pngUrl;
+      }
+      const res = await api("/api/eval/export", { png_data_urls: pngs });
+      setExportMsg({
+        text: `Exported ${res.svg_files.length} SVGs, ${res.png_files.length} high-res PNGs, eval_report.json, and ${res.csv_files.length} CSV tables to: ${res.export_dir}`,
+        err: false,
+      });
+    } catch (e) {
+      setExportMsg({ text: "Export failed: " + e.message, err: true });
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const purgeBiometrics = async () => {
+    if (!window.confirm("RA 10173 Purge: Permanently delete ALL temporary enrolled templates and probe embeddings?\n\n(Your already-exported files in outputs/paper_eval/ will NOT be deleted.)")) return;
+    try {
+      const res = await api("/api/eval/purge", {});
+      setLastProbe(null);
+      setLastActivated(null);
+      setRegStep(1);
+      setExportMsg({ text: `Temporary biometrics permanently purged. Exported paper charts preserved at: ${res.export_dir_preserved}`, err: false });
+      await refreshAll(true);
+    } catch (e) {
+      setExportMsg({ text: "Purge failed: " + e.message, err: true });
+    }
+  };
+
+  const readyToFinalize = regMissing.length === 0 && regAccepted >= regMin;
+  const lightingPillClass = !lighting ? "" : lighting.status === "good" ? "pill green" : lighting.status === "low_light" ? "pill amber" : "pill red";
+  const rep = evalData ? evalData.report : null;
+  const ident = rep ? rep.identification : null;
+  const op = rep ? rep.operating_point : null;
+  const latE2E = rep && rep.latency && rep.latency.stages ? rep.latency.stages.end_to_end : null;
+  const mg = rep ? rep.mask_glasses_gate : null;
+
+  const gradeClass = !lastProbe ? "" :
+    ["CORRECT_MATCH", "CORRECT_UNKNOWN_REJECT", "MASK_CAUGHT"].includes(lastProbe.grade) ? "good" :
+    ["WRONG_USER_ACCEPT", "UNKNOWN_FALSE_ACCEPT", "MASK_MISSED"].includes(lastProbe.grade) ? "bad" : "warn";
+
+  return html`
+    <div>
+      <header>
+        <div class="brand">
+          <h1>SENTRY Real-Data Evaluation Studio</h1>
+          <small>Isolated classroom benchmark &middot; Locked deployed policy (0.65 / 0.45) &middot; AES-256-GCM temporary storage outside Git</small>
+        </div>
+        <div class="controls">
+          ${cameras.length > 0 && html`
+            <select style=${{ width: "auto", maxWidth: "230px" }} value=${selectedCam} onChange=${e => { setSelectedCam(e.target.value); ensureWebcam(e.target.value); }}>
+              ${cameras.map((c, i) => html`<option key=${c.deviceId} value=${c.deviceId}>${c.label || ("Camera " + (i + 1))}</option>`)}
+            </select>
+          `}
+          <span class=${status.ready ? "pill green" : "pill red"}>${status.ready ? "ONNX Ready" : "ONNX Not Ready"}</span>
+          <span class="pill blue">${status.counts.enrolled_active} Enrolled</span>
+          <span class="pill green">${status.counts.known_probes} Known Probes</span>
+          <span class="pill amber">${status.counts.unknown_probes} Unknown Probes</span>
+        </div>
+      </header>
+
+      <nav class="tabs">
+        <button class=${tab === "enroll" ? "active" : ""} onClick=${() => setTab("enroll")}>1. Enroll Participant (${status.counts.enrolled_active}/10)</button>
+        <button class=${tab === "probe" ? "active" : ""} onClick=${() => setTab("probe")}>2. Record Test Probes (${status.counts.total_probes})</button>
+        <button class=${tab === "charts" ? "active" : ""} onClick=${() => { setTab("charts"); refreshAll(false); }}>3. Live Charts & Paper Export</button>
+      </nav>
+
+      <main>
+        ${!status.ready && html`<div class="banner-warn">Model engine not ready: ${status.status_message}</div>`}
+        ${camError && html`<div class="banner-warn">${camError}</div>`}
+
+        <!-- ==================== TAB 1: ENROLL ==================== -->
+        ${tab === "enroll" && html`
+          <section>
+            <div class="stepper">
+              ${[
+                [1, "Participant ID", "Code & local note"],
+                [2, "7-Angle Capture", `${minPerPose}+ frames/angle`],
+                [3, "Quality Check", "Outliers & dupes"],
+                [4, "Verify & Activate", "2-frame live probe"],
+              ].map(([num, title, sub]) => html`
+                <div key=${num} class=${"step-item " + (regStep > num ? "done" : regStep === num ? "active" : "")}>
+                  <span class="step-num">${regStep > num ? "✓" : num}</span>
+                  <div><strong>${title}</strong><br/>${sub}</div>
+                </div>
+              `)}
+            </div>
+
+            <div class="grid">
+              <div class="card">
+                ${regStep === 1 && html`
+                  <div>
+                    <h2>Enroll Classmate Participant</h2>
+                    <p class="status-sub" style=${{ marginBottom: "14px" }}>
+                      Only the anonymized code (<code>U001</code>–<code>U010</code>) appears in charts and exports. Optional label stays strictly local so you remember who is who.
+                    </p>
+                    <div class="row">
+                      <div>
+                        <label>Anonymized Participant Code (e.g. U001)</label>
+                        <input value=${userCode} onChange=${e => setUserCode(e.target.value)} />
+                      </div>
+                      <div>
+                        <label>Optional Local Label (NEVER exported)</label>
+                        <input value=${localLabel} placeholder="e.g. Student 1 / Juan" onChange=${e => setLocalLabel(e.target.value)} />
+                      </div>
+                    </div>
+                    <div style=${{ marginTop: "16px" }}>
+                      <button class="btn lg" disabled=${!status.ready} onClick=${startRegistration}>
+                        Start 7-Angle Capture for ${userCode.trim().toUpperCase() || "Participant"}
+                      </button>
+                    </div>
+                  </div>
+                `}
+
+                ${regStep >= 2 && regStep <= 4 && html`
+                  <div>
+                    <div class=${"prompt-card " + (regStep >= 3 || readyToFinalize ? "ready" : "")}>
+                      <div>
+                        <div class="prompt-title">
+                          ${regStep === 2 && regMissing.length > 0 ? "Move head naturally across all 7 angles (any order)" : ""}
+                          ${regStep === 2 && regMissing.length === 0 ? "All 7 angles covered! Proceed to Step 3" : ""}
+                          ${regStep === 3 ? "Run Quality & Duplicate Check" : ""}
+                          ${regStep === 4 ? "Look straight at the camera to Verify & Activate" : ""}
+                        </div>
+                        <div class="prompt-sub">
+                          ${regStep === 2 && regMissing.length > 0
+                            ? `Remaining: ${regMissing.map(p => POSE_LABELS[p] || p).join(", ")}`
+                            : `${userCode} · ${regAccepted}/${regMax} frames`}
+                        </div>
+                      </div>
+                      ${lighting && html`<span class=${lightingPillClass}>${lighting.message}</span>`}
+                    </div>
+
+                    <div class="video-wrap">
+                      <video ref=${regVideoRef} autoPlay playsInline muted></video>
+                      <canvas ref=${regOverlayRef}></canvas>
+                    </div>
+
+                    ${regStep === 2 && html`
+                      <div class="row" style=${{ marginTop: "12px" }}>
+                        <label style=${{ display: "flex", alignItems: "center", gap: "8px", margin: 0, cursor: "pointer", color: "var(--text)" }}>
+                          <input type="checkbox" checked=${autoCapture} onChange=${e => setAutoCapture(e.target.checked)} style=${{ width: "auto" }} />
+                          Auto-capture (24 fps)
+                        </label>
+                        <button class="btn secondary" onClick=${captureRegFrame}>Capture Frame</button>
+                        <button class="btn ghost" onClick=${cancelReg}>Cancel</button>
+                      </div>
+                    `}
+                    ${regStep === 3 && html`
+                      <div class="row" style=${{ marginTop: "12px" }}>
+                        <button class="btn amber lg" onClick=${finalizeReg}>Step 3: Run Quality & Duplicate Check</button>
+                        <button class="btn ghost" style=${{ flex: "0 0 auto" }} onClick=${cancelReg}>Cancel</button>
+                      </div>
+                    `}
+                    ${regStep === 4 && html`
+                      <div class="row" style=${{ marginTop: "12px" }}>
+                        <button class="btn green lg" onClick=${verifyActivateReg}>Step 4: Verify Live Probe & Enroll</button>
+                        <button class="btn ghost" style=${{ flex: "0 0 auto" }} onClick=${cancelReg}>Cancel</button>
+                      </div>
+                    `}
+                  </div>
+                `}
+
+                ${regStep === 5 && lastActivated && html`
+                  <div style=${{ textAlign: "center", padding: "18px 8px" }}>
+                    <div class="pill green" style=${{ marginBottom: "10px" }}>Participant Enrolled</div>
+                    <h2 style=${{ fontSize: "20px" }}>${lastActivated.user_code} (${lastActivated.local_label}) Active</h2>
+                    <p class="status-sub" style=${{ marginBottom: "16px" }}>
+                      Self-verification cosine similarity: <strong>${lastActivated.sim}</strong>. Have them step slightly back/adjust position and run their 1-click test burst now!
+                    </p>
+                    <div class="row" style=${{ justifyContent: "center" }}>
+                      <button class="btn green" onClick=${() => goTestParticipant(lastActivated.user_code)}>
+                        Record Test Burst for ${lastActivated.user_code} →
+                      </button>
+                      <button class="btn secondary" onClick=${() => { setRegStep(1); setLocalLabel(""); setRegCounts({}); setRegAccepted(0); setRegMissing(POSE_ORDER); }}>
+                        Enroll Next Classmate
+                      </button>
+                    </div>
+                  </div>
+                `}
+
+                ${regMsg.text && html`<div class=${"msg " + (regMsg.err ? "err" : "ok")}>${regMsg.text}</div>`}
+              </div>
+
+              <div class="card">
+                <h2>7-Angle Progress</h2>
+                <div class="progress"><div style=${{ width: Math.min(100, Math.round((regCovered.length / POSE_ORDER.length) * 100)) + "%" }}></div></div>
+                <div class="status-sub" style=${{ display: "flex", justifyContent: "space-between" }}>
+                  <span>${regAccepted} frames (min ${regMin})</span>
+                  <span>${regCovered.length} / 7 angles</span>
+                </div>
+                <div class="pose-grid">
+                  ${POSE_ORDER.map(p => {
+                    const c = regCounts[p] || 0;
+                    const done = c >= minPerPose;
+                    return html`
+                      <div key=${p} class=${"pose-chip " + (done ? "done" : "")}>
+                        <span>${POSE_LABELS[p]}</span>
+                        <span>${done ? `✓ ${c}` : `${c}/${minPerPose}+`}</span>
+                      </div>
+                    `;
+                  })}
+                </div>
+                ${regStep === 2 && readyToFinalize && html`
+                  <button class="btn amber lg" onClick=${finalizeReg}>
+                    All 7 Angles Ready (${regAccepted} frames) — Proceed to Step 3
+                  </button>
+                `}
+
+                <h3 style=${{ marginTop: "18px" }}>Enrolled Roster (${participants.length})</h3>
+                <div class="table-wrap">
+                  <table>
+                    <thead><tr><th>Code</th><th>Local Label</th><th>Test Probes</th><th></th></tr></thead>
+                    <tbody>
+                      ${participants.length === 0 ? html`
+                        <tr><td colspan="4" class="status-sub">No participants enrolled yet.</td></tr>
+                      ` : participants.map(u => html`
+                        <tr key=${u.user_code}>
+                          <td><strong><code>${u.user_code}</code></strong></td>
+                          <td>${u.local_label}</td>
+                          <td>${u.probe_count}</td>
+                          <td style=${{ textAlign: "right" }}>
+                            <button class="btn secondary" style=${{ padding: "4px 8px", fontSize: "11px", marginRight: "4px" }} onClick=${() => goTestParticipant(u.user_code)}>Test</button>
+                            <button class="btn ghost" style=${{ padding: "4px 8px", fontSize: "11px" }} onClick=${() => removeParticipant(u.user_code)}>Remove</button>
+                          </td>
+                        </tr>
+                      `)}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </section>
+        `}
+
+        <!-- ==================== TAB 2: RECORD TEST PROBES ==================== -->
+        ${tab === "probe" && html`
+          <section class="grid">
+            <div class="card">
+              <h2>Record Live Test Burst (Updates All 4 Charts Automatically)</h2>
+              <div class="row" style=${{ marginBottom: "10px" }}>
+                <div>
+                  <label>Ground-Truth Answer Key — Who is in front of the camera?</label>
+                  <select value=${probeTarget} onChange=${e => setProbeTarget(e.target.value)} disabled=${burstRunning}>
+                    <option value="UNKNOWN">UNKNOWN (Unregistered Classmate / Impostor)</option>
+                    ${participants.map(u => html`
+                      <option key=${u.user_code} value=${u.user_code}>${u.user_code} — ${u.local_label} (${u.probe_count} probes)</option>
+                    `)}
+                  </select>
+                </div>
+                <div style=${{ flex: "0 0 130px", minWidth: "110px" }}>
+                  <label>Burst Frames</label>
+                  <select value=${burstSize} onChange=${e => setBurstSize(Number(e.target.value))} disabled=${burstRunning}>
+                    <option value=${5}>5 frames</option>
+                    <option value=${10}>10 frames</option>
+                    <option value=${15}>15 frames</option>
+                  </select>
+                </div>
+              </div>
+
+              <label>Optional Condition Tag (leave on Normal for general results)</label>
+              <div class="cond-pills">
+                ${COND_OPTIONS.map(([val, lbl]) => html`
+                  <button key=${val} class=${"cond-btn " + (probeCond === val ? "active" : "")} disabled=${burstRunning} onClick=${() => setProbeCond(val)}>
+                    ${lbl}
+                  </button>
+                `)}
+              </div>
+
+              <div class="video-wrap">
+                <video ref=${probeVideoRef} autoPlay playsInline muted></video>
+                <canvas ref=${probeOverlayRef}></canvas>
+              </div>
+
+              <div class="row" style=${{ marginTop: "12px" }}>
+                ${!burstRunning ? html`
+                  <button class="btn green lg" disabled=${!status.ready} onClick=${runTestBurst}>
+                    Auto-Capture Test Burst (${burstSize} Frames)
+                  </button>
+                ` : html`
+                  <button class="btn red lg" onClick=${() => { burstAbortRef.current = true; }}>
+                    Capturing ${burstProgress.done}/${burstProgress.total}... Click to Stop
+                  </button>
+                `}
+                <button class="btn secondary" style=${{ flex: "0 0 auto" }} disabled=${burstRunning || !status.ready} onClick=${async () => { try { await runSingleProbe(null); await refreshAll(false); } catch (e) { setProbeMsg({ text: e.message, err: true }); } }}>
+                  +1 Single Frame
+                </button>
+              </div>
+
+              ${lastProbe && html`
+                <div class=${"grade-banner " + gradeClass}>
+                  <div class="grade-big">${lastProbe.grade.replaceAll("_", " ")}</div>
+                  <div class="status-sub" style=${{ color: "inherit", opacity: 0.9, marginTop: "3px" }}>
+                    Expected: <strong>${lastProbe.expected_user_code || "UNKNOWN"}</strong>
+                    &middot; Predicted: <strong>${lastProbe.predicted_user_code || lastProbe.recognition_status.toUpperCase()}</strong>
+                    ${lastProbe.similarity_score !== null ? ` (Cosine ${lastProbe.similarity_score.toFixed(4)})` : ""}
+                    &middot; CPU: <strong>${lastProbe.latency_ms.end_to_end.toFixed(1)} ms</strong>
+                    ${lastProbe.face_covered ? " · MASK DETECTED" : ""}
+                  </div>
+                </div>
+              `}
+              ${probeMsg.text && html`<div class=${"msg " + (probeMsg.err ? "err" : "ok")}>${probeMsg.text}</div>`}
+            </div>
+
+            <div class="card">
+              <h2>Recorded Test Bursts (${bursts.length})</h2>
+              <p class="status-sub" style=${{ marginBottom: "10px" }}>
+                Enrolled (${status.counts.known_probes} frames) + Unknown (${status.counts.unknown_probes} frames) automatically combine and re-score against the full active gallery.
+              </p>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Target</th><th>Condition</th><th>Frames</th><th>Passed</th><th></th></tr></thead>
+                  <tbody>
+                    ${bursts.length === 0 ? html`
+                      <tr><td colspan="5" class="status-sub">No test bursts recorded yet.</td></tr>
+                    ` : bursts.map(b => html`
+                      <tr key=${b.burst_id}>
+                        <td><strong>${b.expected_user_code || "UNKNOWN"}</strong><br/><span class="status-sub">${b.local_label}</span></td>
+                        <td><code>${b.condition}</code></td>
+                        <td>${b.frame_count}</td>
+                        <td>${b.condition === "mask_covered" ? `${b.face_covered_count} masked` : `${b.quality_passed_count}/${b.frame_count}`}</td>
+                        <td style=${{ textAlign: "right" }}>
+                          <button class="btn ghost" style=${{ padding: "4px 8px", fontSize: "11px" }} onClick=${() => deleteBurst(b.burst_id)}>Undo</button>
+                        </td>
+                      </tr>
+                    `)}
+                  </tbody>
+                </table>
+              </div>
+              <div style=${{ marginTop: "14px" }}>
+                <button class="btn lg" onClick=${() => { setTab("charts"); refreshAll(false); }}>
+                  View Live Charts & Export →
+                </button>
+              </div>
+            </div>
+          </section>
+        `}
+
+        <!-- ==================== TAB 3: LIVE CHARTS & PAPER EXPORT ==================== -->
+        ${tab === "charts" && html`
+          <section>
+            <div class="card" style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
+              <div>
+                <h2 style=${{ margin: 0 }}>Live 1-to-${status.counts.enrolled_active} Paper Evaluation Dashboard</h2>
+                <div class="status-sub">
+                  Deployed policy locked: accept = <strong>${status.policy.accept_threshold}</strong>, reject = <strong>${status.policy.reject_threshold}</strong>, margin = <strong>${status.policy.runner_up_margin}</strong> &middot; Export folder: <code>${status.export_dir}</code>
+                </div>
+              </div>
+              <div class="row" style=${{ flex: "0 0 auto" }}>
+                <button class="btn secondary" onClick=${() => refreshAll(false)}>Refresh Charts</button>
+                <button class="btn green" disabled=${exporting || !rep} onClick=${exportPaperBundle}>
+                  ${exporting ? "Exporting..." : "Export Paper Bundle (SVG + PNG + CSV)"}
+                </button>
+                <button class="btn red" onClick=${purgeBiometrics}>Purge Biometrics (RA 10173)</button>
+              </div>
+            </div>
+            ${exportMsg.text && html`<div class=${"msg " + (exportMsg.err ? "err" : "ok")} style=${{ marginBottom: "12px" }}>${exportMsg.text}</div>`}
+
+            ${rep && html`
+              <div class="kpi-grid">
+                <div class="kpi">
+                  <div class="val">${rep.roc_auc !== null ? rep.roc_auc.toFixed(4) : "—"}</div>
+                  <div class="lbl">ROC AUC</div>
+                  <div class="sub">${op.genuine_trials} genuine / ${op.impostor_trials} impostor</div>
+                </div>
+                <div class="kpi" style=${{ borderTopColor: "var(--green)" }}>
+                  <div class="val">${fmtPct(ident.rates.identification_accuracy)}</div>
+                  <div class="lbl">Known ID Accuracy</div>
+                  <div class="sub">${ident.counts.correct_known_matches} / ${ident.denominators.known_probes} known probes</div>
+                </div>
+                <div class="kpi" style=${{ borderTopColor: "var(--blue)" }}>
+                  <div class="val">${fmtPct(ident.rates.unknown_detection_rate)}</div>
+                  <div class="lbl">Unknown Rejection</div>
+                  <div class="sub">${ident.counts.unknown_correct_rejects} / ${ident.denominators.unknown_probes} unknown probes</div>
+                </div>
+                <div class="kpi" style=${{ borderTopColor: "var(--red)" }}>
+                  <div class="val">${fmtPct(op.far)}</div>
+                  <div class="lbl">Pairwise FAR @ ${op.threshold.toFixed(2)}</div>
+                  <div class="sub">FRR: ${fmtPct(op.frr)} · Wrong Accepts: ${ident.counts.wrong_user_accepts + ident.counts.unknown_false_accepts}</div>
+                </div>
+                <div class="kpi" style=${{ borderTopColor: "var(--amber)" }}>
+                  <div class="val">${latE2E && latE2E.p50_ms !== null ? latE2E.p50_ms.toFixed(1) + " ms" : "—"}</div>
+                  <div class="lbl">CPU Median Latency</div>
+                  <div class="sub">p95: ${latE2E && latE2E.p95_ms !== null ? latE2E.p95_ms.toFixed(1) + " ms" : "—"} (${rep.latency.runs} runs)</div>
+                </div>
+              </div>
+
+              <div class="grid-even">
+                <div class="card">
+                  <h2>1. Open-Set Breakdown (Enrolled vs. Unknown)</h2>
+                  <div class="chart-card" dangerouslySetInnerHTML=${{ __html: evalData.charts_svg.open_set_breakdown }}></div>
+                </div>
+                <div class="card">
+                  <h2>2. ROC Curve (Pairwise Verification)</h2>
+                  <div class="chart-card" dangerouslySetInnerHTML=${{ __html: evalData.charts_svg.roc_curve }}></div>
+                </div>
+                <div class="card">
+                  <h2>3. FAR & FRR vs. Cosine Threshold</h2>
+                  <div class="chart-card" dangerouslySetInnerHTML=${{ __html: evalData.charts_svg.far_frr_vs_threshold }}></div>
+                </div>
+                <div class="card">
+                  <h2>4. CPU Pipeline Latency (p50 / p95 ms)</h2>
+                  <div class="chart-card" dangerouslySetInnerHTML=${{ __html: evalData.charts_svg.stage_latency }}></div>
+                </div>
+              </div>
+
+              <div class="grid-even">
+                <div class="card">
+                  <h2>Anonymized Per-Participant Table (Paper-Ready)</h2>
+                  <div class="table-wrap">
+                    <table>
+                      <thead><tr><th>ID</th><th>Type</th><th>Probes</th><th>Correct</th><th>Wrong Accept</th><th>Uncertain</th><th>Rate</th></tr></thead>
+                      <tbody>
+                        ${(rep.per_participant || []).length === 0 ? html`
+                          <tr><td colspan="7" class="status-sub">Record test bursts to populate per-participant stats.</td></tr>
+                        ` : rep.per_participant.map(r => html`
+                          <tr key=${r.participant_id}>
+                            <td><strong><code>${r.participant_id}</code></strong></td>
+                            <td>${r.type}</td>
+                            <td>${r.probes}</td>
+                            <td>${r.correct}</td>
+                            <td>${r.wrong_accept}</td>
+                            <td>${r.uncertain}</td>
+                            <td><strong>${fmtPct(r.accuracy)}</strong></td>
+                          </tr>
+                        `)}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div class="card">
+                  <h2>Lower-Face Covering (Mask vs. Glasses) Gate</h2>
+                  <div class="table-wrap">
+                    <table>
+                      <thead><tr><th>Category</th><th>Frames</th><th>Flagged <code>face_covered</code></th><th>Rate</th></tr></thead>
+                      <tbody>
+                        <tr>
+                          <td>Unmasked Real Faces</td>
+                          <td>${mg.unmasked.frames}</td>
+                          <td>${mg.unmasked.flagged_face_covered}</td>
+                          <td>${fmtPct(mg.unmasked.false_positive_rate)} FP</td>
+                        </tr>
+                        <tr>
+                          <td>With Eyeglasses</td>
+                          <td>${mg.glasses.frames}</td>
+                          <td>${mg.glasses.flagged_face_covered}</td>
+                          <td>${fmtPct(mg.glasses.false_positive_rate)} FP</td>
+                        </tr>
+                        <tr>
+                          <td>Wearing Mask</td>
+                          <td>${mg.mask_covered.frames}</td>
+                          <td>${mg.mask_covered.flagged_face_covered}</td>
+                          <td><strong>${fmtPct(mg.mask_covered.detection_rate)} Caught</strong></td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            `}
+          </section>
+        `}
+      </main>
+    </div>
+  `;
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(html`<${App} />`);
+</script>
+</body>
+</html>
