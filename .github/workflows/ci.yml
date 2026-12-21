@@ -5,6 +5,7 @@ on:
     branches: [main, feat/yolov11-arcface]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   test:
@@ -19,4 +20,4 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
       - name: Run unit and contract test suite
-        run: pytest -q tests
+        run: python -m pytest -q tests
