@@ -824,6 +824,15 @@ class EvalRuntime:
             self._probe_store.save(self._probes)
             return {"deleted_burst_id": burst_id, "removed_probes": removed}
 
+    def clear_all_probes(self) -> dict[str, Any]:
+        """Clear all recorded test probes while keeping all enrolled participants intact."""
+        with self._lock:
+            removed = len(self._probes)
+            self._probes.clear()
+            assert self._probe_store is not None
+            self._probe_store.save(self._probes)
+            return {"cleared": True, "removed_probes": removed}
+
     # ------------------------------------------------------------ live 1-to-N re-scoring & charts
     def _build_eval_bundle(self) -> dict[str, Any]:
         """Re-evaluate ALL stored probes against the FULL current active gallery (1-to-N)."""
@@ -1319,6 +1328,10 @@ def create_eval_server(
                     return
                 if path == "/api/probes/delete_burst":
                     res = rt.delete_burst(burst_id=str(body.get("burst_id") or ""))
+                    self._send_json(HTTPStatus.OK, res)
+                    return
+                if path == "/api/probes/clear_all":
+                    res = rt.clear_all_probes()
                     self._send_json(HTTPStatus.OK, res)
                     return
                 if path == "/api/eval/export":

@@ -251,10 +251,15 @@ def test_eval_studio_incremental_rescoring_mask_gate_export_and_purge(tmp_path):
         assert "Secret Student" not in txt
         assert "vector" not in txt
 
-    # 7. Undo burst works cleanly
+    # 7. Undo burst & clear all probes (keeping enrolled participants!)
     del_res = rt_reloaded.delete_burst(burst_id="b-u001-mask")
     assert del_res["removed_probes"] == 1
     assert rt_reloaded.status()["counts"]["mask_probes"] == 0
+
+    clr = rt_reloaded.clear_all_probes()
+    assert clr["cleared"] is True and clr["removed_probes"] == 11
+    assert rt_reloaded.status()["counts"]["total_probes"] == 0
+    assert rt_reloaded.status()["counts"]["enrolled_active"] == 2  # enrolled people preserved!
 
     # 8. RA 10173 1-click purge wipes temporary biometrics while preserving exported paper bundle!
     purged = rt_reloaded.purge_biometrics()

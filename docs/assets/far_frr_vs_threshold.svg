@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="440" viewBox="0 0 680 440">
+<rect width="680" height="440" fill="#ffffff"/>
+<style>text { font-family: "Segoe UI", Arial, sans-serif; }.title { font-size: 16px; font-weight: 700; fill: #111827; }.sub { font-size: 11px; fill: #6b7280; }.axis { font-size: 11px; fill: #374151; }.lbl { font-size: 10px; fill: #374151; }</style>
+<text x="24" y="30" class="title">FAR &amp; FRR vs. Cosine Threshold (evaluation)</text>
+<text x="24" y="48" class="sub">FROZEN EVALUATION | model=buffalo_l-w600k_r50-1 | reject=0.45, accept=0.65</text>
+<line x1="72.0" y1="70" x2="72.0" y2="376" stroke="#e5e7eb" stroke-width="1"/>
+<line x1="72" y1="376.0" x2="644" y2="376.0" stroke="#e5e7eb" stroke-width="1"/>
+<text x="72.0" y="394" text-anchor="middle" class="lbl">0.0</text>
+<text x="62" y="380.0" text-anchor="end" class="lbl">0.0</text>
+<line x1="186.4" y1="70" x2="186.4" y2="376" stroke="#e5e7eb" stroke-width="1"/>
+<line x1="72" y1="314.8" x2="644" y2="314.8" stroke="#e5e7eb" stroke-width="1"/>
+<text x="186.4" y="394" text-anchor="middle" class="lbl">0.2</text>
+<text x="62" y="318.8" text-anchor="end" class="lbl">0.2</text>
+<line x1="300.8" y1="70" x2="300.8" y2="376" stroke="#e5e7eb" stroke-width="1"/>
+<line x1="72" y1="253.6" x2="644" y2="253.6" stroke="#e5e7eb" stroke-width="1"/>
+<text x="300.8" y="394" text-anchor="middle" class="lbl">0.4</text>
+<text x="62" y="257.6" text-anchor="end" class="lbl">0.4</text>
+<line x1="415.2" y1="70" x2="415.2" y2="376" stroke="#e5e7eb" stroke-width="1"/>
+<line x1="72" y1="192.4" x2="644" y2="192.4" stroke="#e5e7eb" stroke-width="1"/>
+<text x="415.2" y="394" text-anchor="middle" class="lbl">0.6</text>
+<text x="62" y="196.4" text-anchor="end" class="lbl">0.6</text>
+<line x1="529.6" y1="70" x2="529.6" y2="376" stroke="#e5e7eb" stroke-width="1"/>
+<line x1="72" y1="131.2" x2="644" y2="131.2" stroke="#e5e7eb" stroke-width="1"/>
+<text x="529.6" y="394" text-anchor="middle" class="lbl">0.8</text>
+<text x="62" y="135.2" text-anchor="end" class="lbl">0.8</text>
+<line x1="644.0" y1="70" x2="644.0" y2="376" stroke="#e5e7eb" stroke-width="1"/>
+<line x1="72" y1="70.0" x2="644" y2="70.0" stroke="#e5e7eb" stroke-width="1"/>
+<text x="644.0" y="394" text-anchor="middle" class="lbl">1.0</text>
+<text x="62" y="74.0" text-anchor="end" class="lbl">1.0</text>
+<rect x="72" y="70" width="572" height="306" fill="none" stroke="#374151" stroke-width="1.2"/>
+<line x1="329.4" y1="70" x2="329.4" y2="376" stroke="#d97706" stroke-dasharray="4,4" stroke-width="1.6"/>
+<text x="333.4" y="84" class="lbl" fill="#d97706">reject (0.45)</text>
+<line x1="443.8" y1="70" x2="443.8" y2="376" stroke="#16a34a" stroke-dasharray="4,4" stroke-width="1.6"/>
+<text x="447.8" y="84" class="lbl" fill="#16a34a">accept (0.65)</text>
+<polyline points="72.0,70.5 86.3,74.7 100.6,83.2 114.9,105.4 129.2,134.2 143.5,166.3 157.8,200.8 172.1,235.3 186.4,276.4 200.7,312.7 215.0,335.4 229.3,356.6 243.6,364.7 257.9,368.9 272.2,371.3 286.5,375.1 300.8,376.0 315.1,376.0 329.4,376.0 343.7,376.0 358.0,376.0 372.3,376.0 386.6,376.0 400.9,376.0 415.2,376.0 429.5,376.0 443.8,376.0 458.1,376.0 472.4,376.0 486.7,376.0 501.0,376.0 515.3,376.0 529.6,376.0 543.9,376.0 558.2,376.0 572.5,376.0 586.8,376.0 601.1,376.0 615.4,376.0 629.7,376.0 644.0,376.0" fill="none" stroke="#dc2626" stroke-width="2.4"/>
+<polyline points="72.0,376.0 86.3,376.0 100.6,376.0 114.9,376.0 129.2,376.0 143.5,376.0 157.8,376.0 172.1,376.0 186.4,376.0 200.7,376.0 215.0,376.0 229.3,372.4 243.6,368.7 257.9,368.7 272.2,368.7 286.5,368.7 300.8,368.7 315.1,365.1 329.4,361.4 343.7,361.4 358.0,361.4 372.3,361.4 386.6,357.8 400.9,357.8 415.2,354.1 429.5,332.3 443.8,325.0 458.1,284.9 472.4,233.9 486.7,208.4 501.0,175.6 515.3,142.9 529.6,99.1 543.9,77.3 558.2,70.0 572.5,70.0 586.8,70.0 601.1,70.0 615.4,70.0 629.7,70.0 644.0,70.0" fill="none" stroke="#2563eb" stroke-width="2.4"/>
+<rect x="479" y="332" width="155" height="36" rx="4" fill="#ffffff" stroke="#e5e7eb"/>
+<line x1="489" y1="344" x2="509" y2="344" stroke="#dc2626" stroke-width="2.4"/>
+<text x="515" y="348" class="lbl">FAR (False Accept)</text>
+<line x1="489" y1="358" x2="509" y2="358" stroke="#2563eb" stroke-width="2.4"/>
+<text x="515" y="362" class="lbl">FRR (False Reject)</text>
+<text x="358.0" y="424" text-anchor="middle" class="axis">Cosine Similarity Threshold</text>
+<text x="20" y="223.0" text-anchor="middle" class="axis" transform="rotate(-90 20 223.0)">Error Rate</text>
+</svg>

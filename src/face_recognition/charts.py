@@ -265,8 +265,8 @@ def render_latency_svg(latency_profile: Mapping[str, Any]) -> str:
             lines.append(f'<text x="{x95 + bar_w / 2:.1f}" y="{top + ph - h95 - 4:.1f}" text-anchor="middle" class="lbl">{p95:.2f}</text>')
             lines.append(f'<text x="{cx:.1f}" y="{top + ph + 18}" text-anchor="middle" class="lbl">{escape(name)}</text>')
 
-    # Legend
-    lx, ly = left + pw - 135, top + 10
+    # Legend (top-left, clear of the tall right-most end_to_end bar)
+    lx, ly = left + 12, top + 10
     lines.append(f'<rect x="{lx}" y="{ly}" width="125" height="36" rx="4" fill="#ffffff" stroke="{_GRID}"/>')
     lines.append(f'<rect x="{lx + 10}" y="{ly + 7}" width="12" height="10" fill="{_BLUE}"/>')
     lines.append(f'<text x="{lx + 28}" y="{ly + 16}" class="lbl">p50 (median)</text>')

@@ -560,6 +560,16 @@ function App() {
     } catch (e) { setProbeMsg({ text: e.message, err: true }); }
   };
 
+  const clearAllTakes = async () => {
+    if (!window.confirm("Clear ALL recorded test takes? (All enrolled participants will be KEPT.)")) return;
+    try {
+      const res = await api("/api/probes/clear_all", {});
+      setLastProbe(null);
+      setProbeMsg({ text: `Cleared ${res.removed_probes} test frames. All enrolled participants kept.`, err: false });
+      await refreshAll(false);
+    } catch (e) { setProbeMsg({ text: e.message, err: true }); }
+  };
+
   const removeParticipant = async (code) => {
     if (!window.confirm(`Remove ${code} and delete their recorded test probes?`)) return;
     try {
@@ -881,7 +891,14 @@ function App() {
             </div>
 
             <div class="card">
-              <h2>Recorded Test Bursts (${bursts.length})</h2>
+              <div class="row" style=${{ justifyContent: "space-between", marginBottom: "6px" }}>
+                <h2 style=${{ margin: 0 }}>Recorded Test Bursts (${bursts.length})</h2>
+                ${bursts.length > 0 && html`
+                  <button class="btn ghost" style=${{ flex: "0 0 auto", padding: "5px 10px", fontSize: "12px" }} onClick=${clearAllTakes}>
+                    Clear All Takes (Keep Enrolled)
+                  </button>
+                `}
+              </div>
               <p class="status-sub" style=${{ marginBottom: "10px" }}>
                 Enrolled (${status.counts.known_probes} frames) + Unknown (${status.counts.unknown_probes} frames) automatically combine and re-score against the full active gallery.
               </p>

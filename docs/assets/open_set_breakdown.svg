@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="440" viewBox="0 0 720 440">
+<rect width="720" height="440" fill="#ffffff"/>
+<style>text { font-family: "Segoe UI", Arial, sans-serif; }.title { font-size: 16px; font-weight: 700; fill: #111827; }.sub { font-size: 11px; fill: #6b7280; }.axis { font-size: 11px; fill: #374151; }.lbl { font-size: 10px; fill: #374151; }</style>
+<text x="24" y="30" class="title">Open-Set 1:N Identification &amp; Condition Breakdown (evaluation)</text>
+<text x="24" y="48" class="sub">FROZEN EVALUATION | known=95, unknown=45, total=140</text>
+<line x1="195.0" y1="70" x2="195.0" y2="386" stroke="#e5e7eb" stroke-width="1"/>
+<text x="195.0" y="404" text-anchor="middle" class="lbl">0%</text>
+<line x1="290.0" y1="70" x2="290.0" y2="386" stroke="#e5e7eb" stroke-width="1"/>
+<text x="290.0" y="404" text-anchor="middle" class="lbl">20%</text>
+<line x1="385.0" y1="70" x2="385.0" y2="386" stroke="#e5e7eb" stroke-width="1"/>
+<text x="385.0" y="404" text-anchor="middle" class="lbl">40%</text>
+<line x1="480.0" y1="70" x2="480.0" y2="386" stroke="#e5e7eb" stroke-width="1"/>
+<text x="480.0" y="404" text-anchor="middle" class="lbl">60%</text>
+<line x1="575.0" y1="70" x2="575.0" y2="386" stroke="#e5e7eb" stroke-width="1"/>
+<text x="575.0" y="404" text-anchor="middle" class="lbl">80%</text>
+<line x1="670.0" y1="70" x2="670.0" y2="386" stroke="#e5e7eb" stroke-width="1"/>
+<text x="670.0" y="404" text-anchor="middle" class="lbl">100%</text>
+<rect x="195" y="70" width="475" height="316" fill="none" stroke="#374151" stroke-width="1.2"/>
+<text x="185" y="96.6" text-anchor="end" class="lbl">Identification Accuracy</text>
+<rect x="195" y="81.6" width="350.0" height="22.0" fill="#16a34a" rx="2"/>
+<text x="551.0" y="96.6" class="lbl">73.7%</text>
+<text x="185" y="141.7" text-anchor="end" class="lbl">Unknown Detection Rate</text>
+<rect x="195" y="126.7" width="401.1" height="22.0" fill="#2563eb" rx="2"/>
+<text x="602.1" y="141.7" class="lbl">84.4%</text>
+<text x="185" y="186.9" text-anchor="end" class="lbl">Wrong-User Accept Rate</text>
+<rect x="195" y="171.9" width="0.0" height="22.0" fill="#dc2626" rx="2"/>
+<text x="201.0" y="186.9" class="lbl">0.0%</text>
+<text x="185" y="232.0" text-anchor="end" class="lbl">Unknown False-Accept Rate</text>
+<rect x="195" y="217.0" width="0.0" height="22.0" fill="#dc2626" rx="2"/>
+<text x="201.0" y="232.0" class="lbl">0.0%</text>
+<text x="185" y="277.1" text-anchor="end" class="lbl">Ambiguity Rate (Uncertain)</text>
+<rect x="195" y="262.1" width="57.7" height="22.0" fill="#d97706" rx="2"/>
+<text x="258.7" y="277.1" class="lbl">12.1%</text>
+<text x="185" y="322.3" text-anchor="end" class="lbl">Condition: glasses (n=10)</text>
+<rect x="195" y="307.3" width="475.0" height="22.0" fill="#7c3aed" rx="2"/>
+<text x="676.0" y="322.3" class="lbl">100.0%</text>
+<text x="185" y="367.4" text-anchor="end" class="lbl">Condition: normal (n=85)</text>
+<rect x="195" y="352.4" width="335.3" height="22.0" fill="#7c3aed" rx="2"/>
+<text x="536.3" y="367.4" class="lbl">70.6%</text>
+<text x="432.5" y="426" text-anchor="middle" class="axis">Rate (%)</text>
+</svg>
